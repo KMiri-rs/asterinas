@@ -79,12 +79,20 @@ unsafe extern "Rust" {
     /// otherwise, such behavior will be considered UB.
     pub(crate) fn kern_miri_dealloc_pages(paddr: usize, page_count: usize);
 
-    /// Informs KernMiri that the `size`-byte heap object at `ptr` has been freed.
-    pub(crate) fn kern_miri_dealloc_heap_slot(ptr: *mut u8, size: usize);
+    /// Informs KMiri that the heap allocator hands out a block of `size` bytes
+    /// aligned to `align` at `ptr`, in a slab slot or on untyped frames.
+    /// Returns the pointer to the new object for the caller.
+    pub(crate) fn kern_miri_object_born(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
 
-    /// Creates the KernMiri allocation for a `size`-byte heap object in the
-    /// slot at `ptr` before the slot is returned to a caller.
-    pub(crate) fn kern_miri_alloc_heap_slot(ptr: *mut u8, size: usize);
+    /// Informs KMiri that the heap object at `ptr`, of `size` bytes aligned to
+    /// `align`, goes back to the heap allocator. A different layout than the
+    /// object's is reported. Returns a pointer that only carries the address,
+    /// for the allocator to reach the slot or frames.
+    pub(crate) fn kern_miri_object_died_layout(
+        ptr: *mut u8,
+        size: usize,
+        align: usize,
+    ) -> *mut u8;
 
     /// Informs KernMiri to retype `page_count` pages at `paddr` to `page_type`.
     /// Each slot in the page has both size and alignment being `slot_size`.

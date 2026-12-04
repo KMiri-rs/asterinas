@@ -121,15 +121,19 @@ unsafe impl GlobalAlloc for AllocDispatch {
             );
         }
 
-        // Both slab slots and large slots get a KernMiri allocation of the
-        // object's size. A large slot's address comes from an integer
-        // (`paddr_to_vaddr`), so without this it would have no provenance.
+        // Both slab slots and large slots become a KMiri object of the
+        // layout's size and alignment. The caller gets a pointer to that
+        // object, as Miri's own `__rust_alloc` returns one, rather than one
+        // that only carries the slot's address.
+        // SAFETY: The slot is free and fits the layout, as checked above.
         #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_alloc_heap_slot(slot.as_ptr(), layout.size())
+        let ptr = unsafe {
+            crate::arch::kern_miri_object_born(slot.as_ptr(), layout.size(), layout.align())
         };
+        #[cfg(not(miri))]
+        let ptr = slot.as_ptr() as usize as *mut u8;
 
-        slot.as_ptr() as usize as *mut u8
+        ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -141,18 +145,21 @@ unsafe impl GlobalAlloc for AllocDispatch {
             );
         };
 
+        // End the KMiri object before the slot goes back to the freelist.
+        // Otherwise an interrupt arriving in between could be handed the same
+        // slot while the old object is still live. KMiri checks that the
+        // object has `layout`, and returns a pointer to the slot that only
+        // carries its address.
+        // SAFETY: The validity of the pointer is guaranteed by the caller.
+        #[cfg(miri)]
+        let ptr = unsafe {
+            crate::arch::kern_miri_object_died_layout(ptr, layout.size(), layout.align())
+        };
+
         // SAFETY: The validity of the pointer is guaranteed by the caller. The
         // size must match the size of the slot when it was allocated, since we
         // require `slot_size_from_layout` to be idempotent.
         let slot = unsafe { HeapSlot::new(NonNull::new_unchecked(ptr), required_slot) };
-
-        // End the object's Miri allocation before the slot goes back to the
-        // freelist. Otherwise an interrupt arriving in between could be handed
-        // the same slot while the old allocation is still live.
-        #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_dealloc_heap_slot(ptr, layout.size())
-        };
 
         let res = get_global_heap_allocator().dealloc(slot);
 

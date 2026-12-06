@@ -31,6 +31,8 @@ pub(crate) unsafe fn late_init_on_bsp() {
     irq::init();
     irq::chip::init(&io_mem_builder);
     irq::init_ipi();
+
+    kernel::tsc::init_tsc_freq();
     timer::init();
 
     // SAFETY: We're on the BSP and we're ready to boot all APs.
@@ -47,6 +49,26 @@ pub(crate) unsafe fn late_init_on_bsp() {
 
 ///
 pub fn read_random() -> Option<u64> {
+    use core::arch::x86_64::_rdrand64_step;
+
+    use cpu::extension::{IsaExtensions, has_extensions};
+
+    if !has_extensions(IsaExtensions::RDRAND) {
+        return None;
+    }
+
+    // Recommendation from "Intel(R) Digital Random Number Generator (DRNG) Software
+    // Implementation Guide" - Section 5.2.1 and "Intel(R) 64 and IA-32 Architectures
+    // Software Developer's Manual" - Volume 1 - Section 7.3.17.1.
+    const RETRY_LIMIT: usize = 10;
+
+    for _ in 0..RETRY_LIMIT {
+        let mut val = 0;
+        let generated = unsafe { _rdrand64_step(&mut val) };
+        if generated == 1 {
+            return Some(val);
+        }
+    }
     None
 }
 
@@ -55,18 +77,23 @@ pub(crate) unsafe fn init_on_ap() {
     // per CPU yet, so there is nothing to start.
 }
 
-/// Return the frequency of TSC. The unit is Hz.
+/// Returns the frequency of TSC. The unit is Hz.
 pub fn tsc_freq() -> u64 {
-    timer::TIMEBASE_FREQ.load(Ordering::Relaxed)
+    kernel::tsc::TSC_FREQ.load(Ordering::Acquire)
 }
 
-/// Reads the current value of the processor’s time-stamp counter (TSC).
+/// Reads the current value of the processor's time-stamp counter (TSC).
 pub fn read_tsc() -> u64 {
-    unimplemented!()
+    use core::arch::x86_64::_rdtsc;
+
+    // SAFETY: It is safe to read a time-related counter.
+    unsafe { _rdtsc() }
 }
 
 pub(crate) fn enable_cpu_features() {
-    // Unimplemented, no-op
+    // As on x86; KMiri does not model the control registers that x86 sets up
+    // next.
+    cpu::extension::init();
 }
 
 unsafe extern "Rust" {

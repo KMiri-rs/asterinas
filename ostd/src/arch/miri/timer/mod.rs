@@ -2,8 +2,6 @@
 
 //! The timer support.
 
-use core::sync::atomic::{AtomicU64, Ordering};
-
 use spin::Once;
 
 use crate::irq::IrqLine;
@@ -15,8 +13,6 @@ use crate::irq::IrqLine;
 /// For system performance reasons, this rate cannot be set too high, otherwise most of the time
 /// is spent executing timer code.
 pub const TIMER_FREQ: u64 = 1000;
-
-pub(crate) static TIMEBASE_FREQ: AtomicU64 = AtomicU64::new(1);
 
 /// The timer IRQ line, allocated like `arch/x86/timer/apic.rs::init_on_bsp` so
 /// that the timer callback lives in the native `top_half` INNERS table and the

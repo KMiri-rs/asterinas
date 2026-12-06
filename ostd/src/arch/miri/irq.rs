@@ -13,6 +13,20 @@ use crate::{
     smp,
 };
 
+// Set this module's log prefix for `ostd::log`.
+macro_rules! __log_prefix {
+    () => {
+        "irq: "
+    };
+}
+
+// The machine's interrupt controllers are those of an x86 PC, which KMiri
+// models and lists in its ACPI tables: I/O APICs, and no legacy PIC.
+#[path = "../x86/irq/chip/mod.rs"]
+pub(super) mod chip;
+
+pub use chip::{IRQ_CHIP, IrqChip, MappedIrqLine};
+
 // Intel(R) 64 and IA-32 rchitectures Software Developer's Manual,
 // Volume 3A, Section 6.2 says "Vector numbers in the range 32 to 255
 // are designated as user-defined interrupts and are not reserved by

@@ -182,3 +182,13 @@ pub fn inject_user_page_fault_handler(handler: fn(info: &CpuException) -> Result
 }
 
 pub(crate) unsafe fn init_on_cpu() {}
+
+/// User-space code segment selector value: that of the x86 GDT
+/// (`arch/x86/trap/gdt.rs`), whose user code segment is entry 6, at
+/// privilege level 3. User contexts of this x86 machine carry it.
+pub const USER_CS_VALUE: usize =
+    x86_64::structures::gdt::SegmentSelector::new(6, x86_64::PrivilegeLevel::Ring3).0 as usize;
+/// User-space stack segment selector value: that of the x86 GDT, whose user
+/// data segment is entry 5, at privilege level 3.
+pub const USER_SS_VALUE: usize =
+    x86_64::structures::gdt::SegmentSelector::new(5, x86_64::PrivilegeLevel::Ring3).0 as usize;

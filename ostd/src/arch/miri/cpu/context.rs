@@ -571,7 +571,7 @@ impl FpuContext {
     }
 
     /// Loads CPU's FPU context from this instance.
-    pub fn load(&mut self) {
+    pub fn load(&self) {
         let mem_addr = self.as_bytes().as_ptr();
 
         if let Some(xstate_max_features) = XSTATE_MAX_FEATURES.get() {

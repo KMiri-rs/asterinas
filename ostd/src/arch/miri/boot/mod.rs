@@ -31,7 +31,17 @@ fn parse_initramfs() -> Option<&'static [u8]> {
 }
 
 fn parse_acpi_arg() -> BootloaderAcpiArg {
-    BootloaderAcpiArg::NotProvided
+    unsafe extern "Rust" {
+        /// The physical address of the RSDP of the machine's ACPI tables, or 0
+        /// if the machine has none.
+        fn kern_miri_acpi_rsdp() -> usize;
+    }
+
+    // SAFETY: The KMiri primitive has no preconditions.
+    match unsafe { kern_miri_acpi_rsdp() } {
+        0 => BootloaderAcpiArg::NotProvided,
+        rsdp => BootloaderAcpiArg::Rsdp(rsdp),
+    }
 }
 
 fn parse_framebuffer_info() -> Option<BootloaderFramebufferArg> {

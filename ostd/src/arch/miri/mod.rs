@@ -7,7 +7,8 @@ pub mod cpu;
 pub mod device;
 pub mod io;
 pub mod iommu;
-pub(crate) mod irq;
+pub mod irq;
+pub mod kernel;
 pub mod mm;
 pub(crate) mod pci;
 pub mod power;
@@ -28,16 +29,20 @@ pub(crate) unsafe fn late_init_on_bsp() {
     let io_mem_builder = unsafe { io::construct_io_mem_allocator_builder() };
 
     irq::init();
+    irq::chip::init(&io_mem_builder);
     irq::init_ipi();
     timer::init();
 
     // SAFETY: We're on the BSP and we're ready to boot all APs.
     unsafe { crate::boot::smp::boot_all_aps() };
 
-    // SAFETY: This arch drives no device through MMIO or port I/O itself (its
-    // console is a KMiri shim), so there is no system device memory to remove,
-    // and sensitive ports are collected from their linker section.
+    // SAFETY: The I/O APICs, the only system devices this arch drives through
+    // MMIO, have been removed from the builder by `irq::chip::init`. Its
+    // console is a KMiri shim, and sensitive ports are collected from their
+    // linker section.
     unsafe { crate::io::init(io_mem_builder) };
+
+    kernel::acpi::init();
 }
 
 ///

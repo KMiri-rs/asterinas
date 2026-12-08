@@ -10,7 +10,6 @@ pub mod iommu;
 pub mod irq;
 pub mod kernel;
 pub mod mm;
-pub(crate) mod pci;
 pub mod power;
 pub mod qemu;
 pub mod serial;

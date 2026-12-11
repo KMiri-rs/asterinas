@@ -232,7 +232,7 @@ impl CpuException {
                 Self::GeneralProtectionFault(error_code)
             }
             14 => {
-                let page_fault_addr = x86_64::registers::control::Cr2::read_raw() as usize;
+                let page_fault_addr = crate::arch::trap::read_cr2();
                 Self::PageFault(RawPageFaultInfo {
                     error_code: PageFaultErrorCode::from_bits(error_code).unwrap(),
                     addr: page_fault_addr,

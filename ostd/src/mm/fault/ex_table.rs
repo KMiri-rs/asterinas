@@ -8,6 +8,7 @@ struct ExTableItem {
     recovery_inst_addr: Vaddr,
 }
 
+#[cfg(not(miri))]
 unsafe extern "C" {
     fn __ex_table();
     fn __ex_table_end();
@@ -61,6 +62,7 @@ impl ExTable {
     /// This function is generally used when an exception (such as a page fault) occurs.
     /// if the exception handling fails and there is a predefined recovery action,
     /// then the found recovery action will be taken.
+    #[cfg(not(miri))]
     pub(super) fn find_recovery_inst_addr(inst_addr: Vaddr) -> Option<Vaddr> {
         let table_size = (__ex_table_end as *const () as usize - __ex_table as *const () as usize)
             / size_of::<ExTableItem>();
@@ -68,6 +70,30 @@ impl ExTable {
         let ex_table =
             unsafe { core::slice::from_raw_parts(__ex_table as *const ExTableItem, table_size) };
         for item in ex_table {
+            if item.inst_addr == inst_addr {
+                return Some(item.recovery_inst_addr);
+            }
+        }
+        None
+    }
+
+    /// Finds the recovery instruction address for a given instruction address.
+    ///
+    /// Under KMiri each static is its own allocation, so the section is walked
+    /// one item at a time.
+    #[cfg(miri)]
+    pub(super) fn find_recovery_inst_addr(inst_addr: Vaddr) -> Option<Vaddr> {
+        const SECTION: &str = ".ex_table";
+        for i in 0.. {
+            // SAFETY: The name is valid for reads of its length.
+            let item = unsafe {
+                crate::arch::kern_miri_link_section_item(SECTION.as_ptr(), SECTION.len(), i)
+            };
+            if item.is_null() {
+                break;
+            }
+            // SAFETY: Items of this section are exception table items.
+            let item = unsafe { &*item.cast::<ExTableItem>() };
             if item.inst_addr == inst_addr {
                 return Some(item.recovery_inst_addr);
             }

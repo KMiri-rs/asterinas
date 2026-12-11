@@ -172,6 +172,46 @@ pub(in crate::arch) fn miri_dispatch_irq(trap_num: u8) {
     unsafe { trap_handler(&mut f) };
 }
 
+crate::cpu_local_cell! {
+    /// This CPU's CR2 register: the address of the last page fault.
+    static CR2: usize = 0;
+}
+
+/// Reads this CPU's CR2 register.
+pub(in crate::arch) fn read_cr2() -> usize {
+    CR2.load()
+}
+
+/// Raises a page fault at the instruction `ip` on an access to `addr`, with the
+/// x86 `error_code`, as the CPU does: it writes `addr` to CR2, saves RFLAGS and
+/// enters `trap_handler` through an interrupt gate, which disables local IRQs;
+/// `iretq` restores RFLAGS. Returns the instruction pointer that the handler
+/// leaves in the trap frame, where execution continues.
+pub(in crate::arch) fn raise_page_fault(ip: usize, addr: usize, error_code: usize) -> usize {
+    let was_irq_enabled = crate::arch::irq::is_local_enabled();
+    disable_local();
+    CR2.store(addr);
+    let mut f = TrapFrame {
+        trap_num: 14,
+        error_code,
+        rip: ip,
+        rflags: if was_irq_enabled {
+            x86_64::registers::rflags::RFlags::INTERRUPT_FLAG.bits() as usize
+        } else {
+            0
+        },
+        ..TrapFrame::default()
+    };
+    // SAFETY: The frame is a well-formed page fault frame (vector 14) of the
+    // kernel, raised by an instruction of the translated fallible routines,
+    // which all have exception table entries.
+    unsafe { trap_handler(&mut f) };
+    if was_irq_enabled {
+        enable_local();
+    }
+    f.rip
+}
+
 #[expect(clippy::type_complexity)]
 static USER_PAGE_FAULT_HANDLER: Once<fn(&CpuException) -> Result<(), ()>> = Once::new();
 

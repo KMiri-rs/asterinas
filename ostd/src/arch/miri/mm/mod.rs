@@ -9,7 +9,6 @@ mod pat;
 use ostd_pod::Pod;
 
 use self::pat::{cache_policy_to_flags, flags_to_cache_policy};
-use super::kern_miri_copy;
 use crate::mm::{
     PAGE_SIZE, Paddr, PagingConstsTrait, PagingLevel, PodOnce, Vaddr,
     page_prop::{PageFlags, PageProperty, PageTableFlags, PrivilegedPageFlags as PrivFlags},
@@ -292,45 +291,188 @@ unsafe impl PteTrait for PageTableEntry {
     }
 }
 
-pub(crate) fn __memcpy_fallible(dst: *mut u8, src: *const u8, size: usize) -> usize {
-    unsafe {
-        kern_miri_copy(dst, src, size);
-    }
-    //unsafe { core::ptr::copy(src, dst, size) };
-    0
-}
-
-pub(crate) fn __memset_fallible(dst: *mut u8, value: u8, size: usize) -> usize {
-    unsafe { core::ptr::write_bytes(dst, value, size) };
-    0
-}
+// The fallible routines of `ostd/src/arch/x86/mm/*.S` translated to Rust.
+//
+// Natively each routine has an instruction that may page-fault (a user page
+// not mapped yet, or a read-only one being written) and registers it in the
+// exception table with the instruction to resume at if the fault cannot be
+// resolved. The CPU delivers the fault to `trap_handler`, whose page fault
+// handler either maps the page and returns to the faulting instruction, which
+// runs again, or moves the trap frame's instruction pointer to the recovery
+// instruction. Here the access is a KMiri access that stops at the fault
+// (`kern_miri_*_fallible`), the fault is delivered by `raise_page_fault` as
+// the CPU would, and the routine goes on wherever the trap frame says.
 
 unsafe extern "Rust" {
-    /// Atomically loads the `u32` at `ptr`, as one step of the machine.
-    fn kern_miri_atomic_load_u32(ptr: *const u32) -> u32;
+    /// Copies like `kern_miri_copy` up to the first byte whose read or write
+    /// page-faults. Returns the number of bytes copied and describes the fault
+    /// in `fault` (see [`PageFault`]).
+    fn kern_miri_copy_fallible(
+        dst: *mut u8,
+        src: *const u8,
+        len: usize,
+        fault: *mut [usize; 2],
+    ) -> usize;
 
-    /// Atomically compares the `u32` at `ptr` with `old_val` and, if they are equal,
-    /// replaces it with `new_val`, as one step of the machine. Returns the value read.
-    fn kern_miri_atomic_cmpxchg_u32(ptr: *mut u32, old_val: u32, new_val: u32) -> u32;
+    /// Sets bytes to `value` up to the first byte whose write page-faults.
+    /// Returns the number of bytes set and describes the fault in `fault`.
+    fn kern_miri_fill_fallible(dst: *mut u8, value: u8, len: usize, fault: *mut [usize; 2])
+    -> usize;
+
+    /// Atomically loads the `u32` at `ptr`, as one step of the machine, unless
+    /// the read page-faults (then the value is meaningless). Describes the fault
+    /// in `fault`.
+    fn kern_miri_atomic_load_u32_fallible(ptr: *const u32, fault: *mut [usize; 2]) -> u32;
+
+    /// Atomically compares the `u32` at `ptr` with `old_val` and, if they are
+    /// equal, replaces it with `new_val`, as one step of the machine, unless the
+    /// access page-faults; it writes, also when the values differ, as
+    /// `lock cmpxchg` does. Returns the value read and describes the fault in
+    /// `fault`.
+    fn kern_miri_atomic_cmpxchg_u32_fallible(
+        ptr: *mut u32,
+        old_val: u32,
+        new_val: u32,
+        fault: *mut [usize; 2],
+    ) -> u32;
 }
 
-/// Atomically loads a `u32` from `ptr` and zero-extends it, as
+/// A page fault as the `kern_miri_*_fallible` shims describe it: the faulting
+/// address, then flags that are 0 for no fault, else have bit 0 set, bit 1 if
+/// the page was present and bit 2 if the access wrote.
+struct PageFault([usize; 2]);
+
+impl PageFault {
+    const fn none() -> Self {
+        Self([0; 2])
+    }
+
+    /// Delivers the fault, if there is one, to `trap_handler` as raised by the
+    /// instruction at `ip`. Returns where the instruction pointer is afterwards:
+    /// still `ip` if there was no fault or it was resolved, else the recovery
+    /// instruction from the exception table.
+    fn raise_at(&self, ip: Vaddr) -> Vaddr {
+        let [addr, flags] = self.0;
+        if flags == 0 {
+            return ip;
+        }
+        // The x86 page fault error code: P (bit 0) for a protection violation,
+        // W/R (bit 1) for a write; U/S (bit 2) is clear, as the kernel made the
+        // access.
+        let error_code = ((flags >> 1) & 1) | (((flags >> 2) & 1) << 1);
+        crate::arch::trap::raise_page_fault(ip, addr, error_code)
+    }
+}
+
+/// The instructions that may fault and their recovery instructions, standing
+/// for the labels of the assembly routines. KMiri runs no machine code, so they
+/// get addresses of their own, in the non-canonical hole of x86-64 address
+/// space, which no instruction can be at.
+mod label {
+    use crate::mm::Vaddr;
+
+    const BASE: Vaddr = 0x0000_8000_0000_0000;
+    pub(super) const MEMCPY_MOVE: Vaddr = BASE;
+    pub(super) const MEMCPY_EXIT: Vaddr = BASE + 1;
+    pub(super) const MEMSET_SET: Vaddr = BASE + 2;
+    pub(super) const MEMSET_EXIT: Vaddr = BASE + 3;
+    pub(super) const LOAD: Vaddr = BASE + 4;
+    pub(super) const LOAD_FAULT: Vaddr = BASE + 5;
+    pub(super) const CMPXCHG: Vaddr = BASE + 6;
+    pub(super) const CMPXCHG_FAULT: Vaddr = BASE + 7;
+
+    // The exception table entries of the routines, as their `.pushsection
+    // .ex_table` blocks emit them: the faulting instruction, then the recovery
+    // instruction (`crate::mm::fault::ex_table`).
+    #[used]
+    #[unsafe(link_section = ".ex_table")]
+    static MEMCPY: [Vaddr; 2] = [MEMCPY_MOVE, MEMCPY_EXIT];
+    #[used]
+    #[unsafe(link_section = ".ex_table")]
+    static MEMSET: [Vaddr; 2] = [MEMSET_SET, MEMSET_EXIT];
+    #[used]
+    #[unsafe(link_section = ".ex_table")]
+    static ATOMIC_LOAD: [Vaddr; 2] = [LOAD, LOAD_FAULT];
+    #[used]
+    #[unsafe(link_section = ".ex_table")]
+    static ATOMIC_CMPXCHG: [Vaddr; 2] = [CMPXCHG, CMPXCHG_FAULT];
+}
+
+/// Copies `size` bytes from `src` to `dst` and returns the number of bytes that
+/// failed to copy, as `ostd/src/arch/x86/mm/memcpy_fallible.S` does.
+pub(crate) fn __memcpy_fallible(dst: *mut u8, src: *const u8, size: usize) -> usize {
+    // `rcx` counts the bytes left; `rep movsb` moves `dst` and `src` along.
+    let (mut dst, mut src, mut rcx) = (dst, src, size);
+    // .move: rep movsb
+    while rcx > 0 {
+        let mut fault = PageFault::none();
+        // SAFETY: The caller guarantees that the ranges are valid for the copy,
+        // as for the native version; a byte that is not mapped faults.
+        let done = unsafe { kern_miri_copy_fallible(dst, src, rcx, &mut fault.0) };
+        (dst, src, rcx) = (dst.wrapping_add(done), src.wrapping_add(done), rcx - done);
+        if fault.raise_at(label::MEMCPY_MOVE) == label::MEMCPY_EXIT {
+            break;
+        }
+    }
+    // .memcpy_exit: mov rax, rcx
+    rcx
+}
+
+/// Sets `size` bytes at `dst` to `value` and returns the number of bytes that
+/// failed to set, as `ostd/src/arch/x86/mm/memset_fallible.S` does.
+pub(crate) fn __memset_fallible(dst: *mut u8, value: u8, size: usize) -> usize {
+    let (mut dst, mut rcx) = (dst, size);
+    // .set: rep stosb
+    while rcx > 0 {
+        let mut fault = PageFault::none();
+        // SAFETY: The caller guarantees that the range is valid for writes, as for
+        // the native version; a byte that is not mapped faults.
+        let done = unsafe { kern_miri_fill_fallible(dst, value, rcx, &mut fault.0) };
+        (dst, rcx) = (dst.wrapping_add(done), rcx - done);
+        if fault.raise_at(label::MEMSET_SET) == label::MEMSET_EXIT {
+            break;
+        }
+    }
+    // .memset_exit: mov rax, rcx
+    rcx
+}
+
+/// Atomically loads a `u32` from `ptr` and zero-extends it, or returns `!0` if
+/// the load faults and the fault cannot be resolved, as
 /// `ostd/src/arch/x86/mm/atomic_load_fallible.S` does.
-///
-/// Natively a page fault makes this return `!0`. KMiri does not model user
-/// memory or page faults yet (cc <https://github.com/KMiri-rs/KMiri/issues/4>),
-/// so an access to unmapped memory is reported by KMiri instead.
 pub(crate) fn __atomic_load_fallible(ptr: *const u32) -> u64 {
-    // SAFETY: The caller guarantees that `ptr` is valid for reads, as for the native version.
-    unsafe { kern_miri_atomic_load_u32(ptr) as u64 }
+    loop {
+        let mut fault = PageFault::none();
+        // .load: mov eax, [rdi]
+        // SAFETY: The caller guarantees that `ptr` is valid for reads, as for the
+        // native version; a page that is not mapped faults.
+        let value = unsafe { kern_miri_atomic_load_u32_fallible(ptr, &mut fault.0) };
+        match fault.raise_at(label::LOAD) {
+            // .load_fault: mov rax, -1
+            label::LOAD_FAULT => return !0,
+            _ if fault.0[1] == 0 => return value as u64,
+            // Resolved: the instruction runs again.
+            _ => {}
+        }
+    }
 }
 
-/// Atomically compares and exchanges the `u32` at `ptr` and returns the old value
-/// zero-extended, as `ostd/src/arch/x86/mm/atomic_cmpxchg_fallible.S` does.
-///
-/// See [`__atomic_load_fallible`] for page faults.
+/// Atomically compares and exchanges the `u32` at `ptr` and returns the old
+/// value zero-extended, or `!0` if the access faults and the fault cannot be
+/// resolved, as `ostd/src/arch/x86/mm/atomic_cmpxchg_fallible.S` does.
 pub(crate) fn __atomic_cmpxchg_fallible(ptr: *mut u32, old_val: u32, new_val: u32) -> u64 {
-    // SAFETY: The caller guarantees that `ptr` is valid for reads and writes, as for the
-    // native version.
-    unsafe { kern_miri_atomic_cmpxchg_u32(ptr, old_val, new_val) as u64 }
+    loop {
+        let mut fault = PageFault::none();
+        // .cmpxchg: lock; cmpxchg [rdi], edx
+        // SAFETY: The caller guarantees that `ptr` is valid for reads and writes,
+        // as for the native version; a page that is not mapped faults.
+        let value =
+            unsafe { kern_miri_atomic_cmpxchg_u32_fallible(ptr, old_val, new_val, &mut fault.0) };
+        match fault.raise_at(label::CMPXCHG) {
+            // .cmpxchg_fault: mov rax, -1
+            label::CMPXCHG_FAULT => return !0,
+            _ if fault.0[1] == 0 => return value as u64,
+            _ => {}
+        }
+    }
 }

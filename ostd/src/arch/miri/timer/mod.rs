@@ -2,6 +2,11 @@
 
 //! The timer support.
 
+/// The PIT driver of x86, with which `arch/x86/kernel/tsc.rs` measures the
+/// TSC.
+#[path = "../../x86/timer/pit.rs"]
+pub(in crate::arch) mod pit;
+
 use spin::Once;
 
 use crate::irq::IrqLine;

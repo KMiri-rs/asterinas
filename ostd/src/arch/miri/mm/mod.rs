@@ -73,22 +73,27 @@ bitflags::bitflags! {
 /// This flush performs regardless of the global-page bit. So it can flush both global
 /// and non-global entries.
 pub(crate) fn tlb_flush_addr(vaddr: Vaddr) {
-    // NOP.
+    // SAFETY: Dropping a cached translation does not affect memory safety.
+    unsafe { kern_miri_tlb_flush_addr(vaddr) };
 }
 
 /// Flush any TLB entry that intersects with the given address range.
 pub(crate) fn tlb_flush_addr_range(range: &Range<Vaddr>) {
-    // NOP.
+    for vaddr in range.clone().step_by(PAGE_SIZE) {
+        tlb_flush_addr(vaddr);
+    }
 }
 
 /// Flush all TLB entries except for the global-page entries.
 pub(crate) fn tlb_flush_all_excluding_global() {
-    // NOP.
+    // SAFETY: Dropping cached translations does not affect memory safety.
+    unsafe { kern_miri_tlb_flush_all(false) };
 }
 
 /// Flush all TLB entries, including global-page entries.
 pub(crate) fn tlb_flush_all_including_global() {
-    // NOP.
+    // SAFETY: Dropping cached translations does not affect memory safety.
+    unsafe { kern_miri_tlb_flush_all(true) };
 }
 
 pub(crate) fn can_sync_dma() -> bool {
@@ -117,6 +122,14 @@ unsafe extern "Rust" {
 
     /// Obtains the root_paddr of the currently active page table.
     fn kern_miri_get_root_page_table() -> Paddr;
+
+    /// Drops what the TLB of the current CPU holds for the page at `vaddr`,
+    /// like `invlpg`.
+    fn kern_miri_tlb_flush_addr(vaddr: Vaddr);
+
+    /// Drops what the TLB of the current CPU holds; the entries of global
+    /// pages only with `global`.
+    fn kern_miri_tlb_flush_all(global: bool);
 }
 
 /// Activates the given root-level page table.
@@ -129,6 +142,8 @@ unsafe extern "Rust" {
 /// changing the page mapping.
 pub(crate) unsafe fn activate_page_table(root_paddr: Paddr) {
     kern_miri_set_root_page_table(root_paddr);
+    // On x86, writing CR3 also flushes the TLB entries that are not global.
+    kern_miri_tlb_flush_all(false);
 }
 
 pub(crate) fn current_page_table_paddr() -> Paddr {

@@ -128,6 +128,11 @@ unsafe fn init() {
     });
     #[cfg(not(target_arch = "x86_64"))]
     arch::serial::init(&early_cmdline);
+    // SAFETY: This function is called only once on the BSP.
+    #[cfg(miri)]
+    unsafe {
+        arch::serial::init(&early_cmdline)
+    };
 
     log::init(&early_cmdline);
 

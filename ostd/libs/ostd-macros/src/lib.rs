@@ -94,6 +94,8 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
         // SAFETY: The name does not collide with other symbols.
         #[unsafe(no_mangle)]
         extern "Rust" fn __ostd_main() {
+            // The kernel runs, not the test runner: its own panic handler applies.
+            ::ostd::panic::KERNEL_MAIN_RUNS.store(true, ::core::sync::atomic::Ordering::Relaxed);
             #body
         }
 
@@ -372,6 +374,16 @@ pub fn panic_handler(_attr: TokenStream, item: TokenStream) -> TokenStream {
             #handler_fn_name(info);
         }
 
+        // `cargo osdk miri` always builds with `--cfg=ktest` and links the test runner,
+        // whose handler is `__ostd_panic_handler`. When the kernel's own `#[ostd::main]`
+        // runs instead of the runner, that handler calls this one (see `test_panic_handler`).
+        #[cfg(all(ktest, miri))]
+        // SAFETY: The name does not collide with other symbols.
+        #[unsafe(no_mangle)]
+        extern "Rust" fn __ostd_kernel_panic_handler(info: &::core::panic::PanicInfo) -> ! {
+            #handler_fn_name(info);
+        }
+
         #[expect(unused)]
         #handler_fn
     )
@@ -392,6 +404,18 @@ pub fn test_panic_handler(_attr: TokenStream, item: TokenStream) -> TokenStream 
         // SAFETY: The name does not collide with other symbols.
         #[unsafe(no_mangle)]
         extern "Rust" fn __ostd_panic_handler(info: &::core::panic::PanicInfo) -> ! {
+            // Under miri the test runner is linked into every kernel run, also when the
+            // kernel's own `#[ostd::main]` runs instead of the tests. Then the panic belongs
+            // to the kernel, as natively, where the runner is not linked.
+            #[cfg(miri)]
+            if ::ostd::panic::KERNEL_MAIN_RUNS.load(::core::sync::atomic::Ordering::Relaxed) {
+                unsafe extern "Rust" {
+                    fn __ostd_kernel_panic_handler(info: &::core::panic::PanicInfo) -> !;
+                }
+                // SAFETY: OSTD defines a default for this function, and
+                // `#[ostd::panic_handler]` overrides it with the same signature.
+                unsafe { __ostd_kernel_panic_handler(info) }
+            }
             #handler_fn_name(info);
         }
 

@@ -3,7 +3,10 @@
 //! CPU execution context control.
 
 use alloc::boxed::Box;
-use core::arch::x86_64::{_fxrstor64, _fxsave64, _xrstor64, _xsave64};
+use core::{
+    arch::x86_64::{_xrstor64, _xsave64},
+    cell::UnsafeCell,
+};
 
 use bitflags::bitflags;
 use log::debug;
@@ -672,6 +675,63 @@ struct FxSaveArea {
     xmm_space: [u32; 64], // XMM registers (XMM0-XMM15, 128 bits per field)
     padding: [u32; 12],  // Padding
     reserved: [u32; 12], // Software reserved
+}
+
+/// The x87/SSE registers of a CPU, as the image that `FXSAVE` writes and
+/// `FXRSTOR` reads. The kernel is built without floating point and the user
+/// program is a script (`RawUserContext::run`), so only these two instructions
+/// reach the registers, and what is modelled is the memory they access.
+struct FpuRegs(UnsafeCell<[u8; FXSAVE_WRITTEN_SIZE]>);
+
+// SAFETY: Only the CPU that owns an image touches it, with local IRQs disabled,
+// as the instructions themselves are not interruptible.
+unsafe impl Sync for FpuRegs {}
+
+/// The bytes of the 512-byte FXSAVE area that the instructions access: bytes
+/// 464..512 are left to software (Intel SDM Vol. 1, Section 10.5.1).
+const FXSAVE_WRITTEN_SIZE: usize = 464;
+
+/// The state that `FNINIT` and the reset value of MXCSR leave: FCW 0x37f,
+/// MXCSR 0x1f80, all else 0.
+const fn fpu_reset_image() -> [u8; FXSAVE_WRITTEN_SIZE] {
+    let mut image = [0u8; FXSAVE_WRITTEN_SIZE];
+    image[0] = 0x7f;
+    image[1] = 0x03;
+    image[24] = 0x80;
+    image[25] = 0x1f;
+    image
+}
+
+crate::cpu_local! {
+    static FPU_REGS: FpuRegs = FpuRegs(UnsafeCell::new(fpu_reset_image()));
+}
+
+/// `fxsave64 [mem_addr]`: stores this CPU's x87/SSE registers to `mem_addr`.
+///
+/// # Safety
+///
+/// `mem_addr` must be valid for writes of 512 bytes and 16-byte aligned.
+unsafe fn _fxsave64(mem_addr: *mut u8) {
+    // The instruction raises #GP for an unaligned operand.
+    assert!((mem_addr as usize).is_multiple_of(16));
+    let irq_guard = crate::irq::disable_local();
+    let regs = FPU_REGS.get_with(&irq_guard).0.get();
+    // SAFETY: The image is this CPU's, and the caller guarantees `mem_addr`.
+    unsafe { core::ptr::copy_nonoverlapping(regs.cast::<u8>(), mem_addr, FXSAVE_WRITTEN_SIZE) };
+}
+
+/// `fxrstor64 [mem_addr]`: loads this CPU's x87/SSE registers from `mem_addr`.
+///
+/// # Safety
+///
+/// `mem_addr` must be valid for reads of 512 bytes and 16-byte aligned.
+unsafe fn _fxrstor64(mem_addr: *const u8) {
+    // The instruction raises #GP for an unaligned operand.
+    assert!((mem_addr as usize).is_multiple_of(16));
+    let irq_guard = crate::irq::disable_local();
+    let regs = FPU_REGS.get_with(&irq_guard).0.get();
+    // SAFETY: The image is this CPU's, and the caller guarantees `mem_addr`.
+    unsafe { core::ptr::copy_nonoverlapping(mem_addr, regs.cast::<u8>(), FXSAVE_WRITTEN_SIZE) };
 }
 
 /// The XSTATE features (user & supervisor) supported by the processor.

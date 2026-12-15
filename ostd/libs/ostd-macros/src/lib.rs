@@ -87,8 +87,8 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
             #body
         }
 
-        // `cargo osdk miri` always builds with `--cfg=ktest`, but no ktest runner exists under
-        // miri, so keep the real kernel entry. The miri boot code declares
+        // Under miri the kernel entry is this one, also when `cargo osdk miri` builds with
+        // `--cfg=ktest` (without `--run`). The miri boot code declares
         // `fn __ostd_main()`, so the signature must return `()`.
         #[cfg(miri)]
         // SAFETY: The name does not collide with other symbols.
@@ -374,8 +374,8 @@ pub fn panic_handler(_attr: TokenStream, item: TokenStream) -> TokenStream {
             #handler_fn_name(info);
         }
 
-        // `cargo osdk miri` always builds with `--cfg=ktest` and links the test runner,
-        // whose handler is `__ostd_panic_handler`. When the kernel's own `#[ostd::main]`
+        // `cargo osdk miri` without `--run` builds with `--cfg=ktest` and links the test
+        // runner, whose handler is `__ostd_panic_handler`. When the kernel's own `#[ostd::main]`
         // runs instead of the runner, that handler calls this one (see `test_panic_handler`).
         #[cfg(all(ktest, miri))]
         // SAFETY: The name does not collide with other symbols.
@@ -404,7 +404,7 @@ pub fn test_panic_handler(_attr: TokenStream, item: TokenStream) -> TokenStream 
         // SAFETY: The name does not collide with other symbols.
         #[unsafe(no_mangle)]
         extern "Rust" fn __ostd_panic_handler(info: &::core::panic::PanicInfo) -> ! {
-            // Under miri the test runner is linked into every kernel run, also when the
+            // Under `cargo osdk miri` without `--run` the test runner is linked, also when the
             // kernel's own `#[ostd::main]` runs instead of the tests. Then the panic belongs
             // to the kernel, as natively, where the runner is not linked.
             #[cfg(miri)]

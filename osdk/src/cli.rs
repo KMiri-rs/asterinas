@@ -66,9 +66,10 @@ pub fn main() {
         }
         OsdkSubcommand::Doc(args) => execute_forwarded_command("doc", &args.args, false),
         OsdkSubcommand::Udeps(args) => execute_forwarded_command("udeps", &args.args, true),
-        OsdkSubcommand::Miri(test_args) => {
-            execute_miri_command(&load_config(&test_args.common_args), test_args)
-        }
+        OsdkSubcommand::Miri(miri_args) => execute_miri_command(
+            &load_config(&miri_args.test_args.common_args),
+            miri_args,
+        ),
         OsdkSubcommand::MiriDebugger(test_args) => {
             let mut config = load_config(&test_args.common_args);
             config.miri_debugger = true;
@@ -114,7 +115,7 @@ pub enum OsdkSubcommand {
     #[command(about = "Check unused dependencies")]
     Udeps(ForwardedArguments),
     #[command(about = "Use miri to run ostd-based kernel")]
-    Miri(TestArgs),
+    Miri(MiriArgs),
     #[command(about = "Launch miri debugger")]
     MiriDebugger(TestArgs),
 }
@@ -357,6 +358,18 @@ pub struct TestArgs {
     pub test_name: Vec<String>,
     #[command(flatten)]
     pub common_args: CommonArgs,
+}
+
+#[derive(Debug, Parser)]
+pub struct MiriArgs {
+    #[arg(
+        long,
+        help = "Run the kernel's own `#[ostd::main]`, built as `cargo osdk run` builds it: \
+                without `cfg(ktest)` and the test runner"
+    )]
+    pub run: bool,
+    #[command(flatten)]
+    pub test_args: TestArgs,
 }
 
 #[derive(Args, Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

@@ -7,7 +7,7 @@ use crate::early_println;
 extern crate gimli;
 
 /// Whether the kernel's own entry point (`#[ostd::main]`) runs under miri, rather
-/// than the OSDK test runner's, which `cargo osdk miri` links into every kernel.
+/// than the OSDK test runner's, which `cargo osdk miri` links unless it is given `--run`.
 #[cfg(miri)]
 #[doc(hidden)]
 pub static KERNEL_MAIN_RUNS: core::sync::atomic::AtomicBool =

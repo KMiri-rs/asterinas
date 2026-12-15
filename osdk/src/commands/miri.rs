@@ -3,18 +3,18 @@ use crate::base_crate::BaseCrateType;
 use crate::commands::build::do_cached_build;
 use crate::{base_crate::new_base_crate, error::Errno, error_msg};
 use crate::{
-    cli::TestArgs,
+    cli::{MiriArgs, TestArgs},
     config::{Config, scheme::ActionChoice},
     util::{get_current_crates, get_target_directory},
 };
 use std::fs;
 use std::path::PathBuf;
 
-pub fn execute_miri_command(config: &Config, args: &TestArgs) {
+pub fn execute_miri_command(config: &Config, args: &MiriArgs) {
     let crates = get_current_crates();
     for krate in crates {
         std::env::set_current_dir(&krate.path).unwrap();
-        miri_current_crate(config, args, ActionChoice::Miri);
+        miri_current_crate(config, &args.test_args, ActionChoice::Miri, args.run);
     }
 }
 
@@ -23,7 +23,7 @@ pub fn execute_miri_debugger_command(config: &Config, args: &TestArgs) {
     for krate in crates {
         std::env::set_current_dir(&krate.path).unwrap();
         _ = fs::remove_dir_all("target");
-        let paths = miri_current_crate(config, args, ActionChoice::MiriDebugger);
+        let paths = miri_current_crate(config, args, ActionChoice::MiriDebugger, false);
         paths.copy_analysis_json();
         paths.do_cached_build(config, ActionChoice::Miri);
     }
@@ -34,6 +34,8 @@ struct CrateDirectoryPaths {
     osdk_output_directory: PathBuf,
     cargo_target_directory: PathBuf,
     target_crate_dir: PathBuf,
+    /// Whether the kernel's own main runs (`cargo osdk miri --run`), not its ktests.
+    run: bool,
 }
 
 impl CrateDirectoryPaths {
@@ -48,7 +50,13 @@ impl CrateDirectoryPaths {
             // Like `cargo osdk test`, build test kernels with `panic=unwind`, so that
             // `catch_unwind` catches panics as it does natively. The target defaults to abort,
             // and Cargo does not pass `-C panic=unwind` for a profile that asks for it.
-            &["--cfg=ktest", "--cfg=miri", "-C panic=unwind"],
+            // A kernel that runs its own main is built as `cargo osdk run` builds it, without
+            // `cfg(ktest)`, which changes what the kernel does (e.g., the size of a pipe).
+            if self.run {
+                &["--cfg=miri", "-C panic=unwind"]
+            } else {
+                &["--cfg=ktest", "--cfg=miri", "-C panic=unwind"]
+            },
         );
     }
 
@@ -67,6 +75,7 @@ fn miri_current_crate(
     config: &Config,
     args: &TestArgs,
     action: ActionChoice,
+    run: bool,
 ) -> CrateDirectoryPaths {
     let current_crate = &get_current_crates()[0];
     let cargo_target_directory = get_target_directory();
@@ -89,7 +98,7 @@ fn miri_current_crate(
         &target_crate_dir,
         &current_crate.name,
         &current_crate.path,
-        !runner_self_test,
+        !runner_self_test && !run,
     );
     let main_rs_path = target_crate_dir.join("src").join("main.rs");
     let ktest_test_whitelist = if args.test_name.is_empty() {
@@ -119,9 +128,12 @@ pub static KTEST_CRATE_WHITELIST: Option<&[&str]> = Some(&{:#?});
         ktest_test_whitelist,
         ktest_crate_whitelist,
     );
-    let mut main_rs_content = fs::read_to_string(&main_rs_path).unwrap();
-    main_rs_content.push_str(&ktest_main_rs);
-    fs::write(&main_rs_path, main_rs_content).unwrap();
+    // As for `cargo osdk run`, a kernel that runs its own main does not link the test runner.
+    if !run {
+        let mut main_rs_content = fs::read_to_string(&main_rs_path).unwrap();
+        main_rs_content.push_str(&ktest_main_rs);
+        fs::write(&main_rs_path, main_rs_content).unwrap();
+    }
     // Build the kernel with the given base crate
     let target_name = get_current_crates()[0].name.clone();
     let default_bundle_directory = osdk_output_directory.join(target_name);
@@ -131,6 +143,7 @@ pub static KTEST_CRATE_WHITELIST: Option<&[&str]> = Some(&{:#?});
         osdk_output_directory,
         cargo_target_directory,
         target_crate_dir,
+        run,
     };
     paths.do_cached_build(config, action);
     paths

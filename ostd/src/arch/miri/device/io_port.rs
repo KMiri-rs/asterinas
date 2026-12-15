@@ -4,15 +4,12 @@
 
 use core::marker::PhantomData;
 
-pub struct WriteOnlyAccess;
-pub struct ReadWriteAccess;
-
-pub trait IoPortWriteAccess {}
-pub trait IoPortReadAccess {}
-
-impl IoPortWriteAccess for WriteOnlyAccess {}
-impl IoPortWriteAccess for ReadWriteAccess {}
-impl IoPortReadAccess for ReadWriteAccess {}
+// The access markers are x86's, as in `arch/x86/device/io_port.rs`, so that the
+// x86 code that this machine shares (such as `arch/x86/serial.rs`) names them.
+pub use x86_64::instructions::port::{
+    PortReadAccess as IoPortReadAccess, PortWriteAccess as IoPortWriteAccess, ReadOnlyAccess,
+    ReadWriteAccess, WriteOnlyAccess,
+};
 
 pub trait PortRead: Sized {
     unsafe fn read_from_port(port: u16) -> Self;

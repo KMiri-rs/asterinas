@@ -12,6 +12,9 @@ pub mod kernel;
 pub mod mm;
 pub mod power;
 pub mod qemu;
+// The serial port is x86's COM1, a 16550 at I/O port 0x3F8, which KMiri models
+// when the config has a `[[uart16550]]` with `port_base = 0x3f8`.
+#[path = "../x86/serial.rs"]
 pub mod serial;
 pub mod task;
 pub mod timer;

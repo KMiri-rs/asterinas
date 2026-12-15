@@ -27,7 +27,21 @@ fn parse_kernel_commandline() -> &'static str {
 }
 
 fn parse_initramfs() -> Option<&'static [u8]> {
-    None
+    unsafe extern "Rust" {
+        /// The physical address of the initial RAM disk that the boot loader
+        /// put in memory, or 0 if there is none; its length goes to `len`.
+        fn kern_miri_initrd(len: *mut usize) -> usize;
+    }
+
+    let mut len = 0;
+    // SAFETY: `len` is valid for writes.
+    let paddr = unsafe { kern_miri_initrd(&mut len) };
+    if paddr == 0 {
+        return None;
+    }
+    // SAFETY: The boot loader put the initial RAM disk in reserved memory,
+    // which nothing else uses, and it stays there.
+    Some(unsafe { core::slice::from_raw_parts(paddr_to_vaddr(paddr) as *const u8, len) })
 }
 
 fn parse_acpi_arg() -> BootloaderAcpiArg {

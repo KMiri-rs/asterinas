@@ -333,13 +333,16 @@ impl UserContextApiInternal for UserContext {
         // Return when it is syscall or cpu exception type is Fault or Trap.
         loop {
             crate::task::scheduler::might_preempt();
-            self.user_context.run();
+
+            let irq_guard = crate::irq::disable_local();
+            hooks.pre_user_run(&irq_guard);
+            self.user_context.run(&irq_guard);
 
             let exception =
                 CpuException::new(self.user_context.trap_num, self.user_context.error_code);
             match exception {
                 Some(exception) if exception.type_().is_fault_or_trap() => {
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                     self.exception = Some(exception);
                     return ReturnReason::UserException;
                 }
@@ -351,7 +354,7 @@ impl UserContextApiInternal for UserContext {
                     );
                 }
                 None if self.user_context.trap_num == SYSCALL_TRAPNUM => {
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                     return ReturnReason::UserSyscall;
                 }
                 None => {
@@ -360,7 +363,7 @@ impl UserContextApiInternal for UserContext {
                         &HwIrqLine::new(self.as_trap_frame().trap_num as u8),
                         PrivilegeLevel::User,
                     );
-                    crate::arch::irq::enable_local();
+                    drop(irq_guard);
                 }
             }
 

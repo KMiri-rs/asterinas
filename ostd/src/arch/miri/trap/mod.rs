@@ -24,7 +24,7 @@ use crate::{
         irq::{HwIrqLine, disable_local, enable_local},
     },
     cpu::PrivilegeLevel,
-    irq::call_irq_callback_functions,
+    irq::{DisabledLocalIrqGuard, call_irq_callback_functions},
     mm::{
         MAX_USERSPACE_VADDR,
         fault::{TrapFrameApi, handle_user_page_fault},
@@ -103,7 +103,83 @@ pub(super) struct RawUserContext {
 }
 
 impl RawUserContext {
-    pub(in crate::arch) fn run(&mut self) {}
+    /// Goes to user space with the context, and comes back when a trap occurs.
+    ///
+    /// The IRQ guard ensures that local IRQs are disabled on entry, and they
+    /// are disabled on return, as on x86, where `iret` or `sysret` restores
+    /// the user RFLAGS, whose IF is set, and the trap clears it again.
+    ///
+    /// Under KMiri the user program is the `[[user.step]]` script of the
+    /// KMiri config, and `kern_miri_user_step` returns what it does next. A
+    /// system call returns with `trap_num` 0x100 and the registers of the
+    /// x86-64 system call convention, a page fault with `trap_num` 14, CR2 and
+    /// its error code, and an interrupt with its vector in `trap_num`.
+    pub(in crate::arch) fn run(&mut self, _guard: &DisabledLocalIrqGuard) {
+        unsafe extern "Rust" {
+            /// Returns 0 for a system call (`out[0]` the number, `out[1..7]`
+            /// the arguments), 1 for a page fault (`out[0]` the address,
+            /// `out[1]` whether it is a write, `out[2]` whether the page is
+            /// present), or 2 when the program ran for a while without
+            /// entering the kernel. `prev_ret` is the result of the last
+            /// system call.
+            fn kern_miri_user_step(prev_ret: usize, out: *mut [usize; 7]) -> usize;
+        }
+        const SYSCALL_TRAPNUM: usize = 0x100;
+        const PAGE_FAULT_TRAPNUM: usize = 14;
+
+        loop {
+            let mut out = [0usize; 7];
+            // SAFETY: `out` is valid for writes.
+            match unsafe { kern_miri_user_step(self.general.rax, &mut out) } {
+                0 => {
+                    let [nr, a0, a1, a2, a3, a4, a5] = out;
+                    self.general.rax = nr;
+                    self.general.rdi = a0;
+                    self.general.rsi = a1;
+                    self.general.rdx = a2;
+                    self.general.r10 = a3;
+                    self.general.r8 = a4;
+                    self.general.r9 = a5;
+                    self.trap_num = SYSCALL_TRAPNUM;
+                    self.error_code = 0;
+                    return;
+                }
+                1 => {
+                    // The error code of a page fault: P (bit 0), W/R (bit 1), U/S (bit 2).
+                    let [addr, write, present, ..] = out;
+                    CR2.store(addr);
+                    self.trap_num = PAGE_FAULT_TRAPNUM;
+                    self.error_code = present | (write << 1) | (1 << 2);
+                    return;
+                }
+                2 => {
+                    // The program ran in user mode, where IF is set: the
+                    // interrupts that became pending meanwhile arrive there.
+                    // The first one traps out of user mode (`miri_dispatch_irq`).
+                    IN_USER_MODE.store(true);
+                    enable_local();
+                    disable_local();
+                    IN_USER_MODE.store(false);
+                    let vector = USER_IRQ_VECTOR.load();
+                    if vector != 0 {
+                        USER_IRQ_VECTOR.store(0);
+                        self.trap_num = vector;
+                        self.error_code = 0;
+                        return;
+                    }
+                }
+                kind => panic!("unknown user step {kind}"),
+            }
+        }
+    }
+}
+
+crate::cpu_local_cell! {
+    /// Whether this CPU runs the user program: in the window of `RawUserContext::run`
+    /// where pending interrupts arrive in user mode.
+    static IN_USER_MODE: bool = false;
+    /// The vector of the interrupt that trapped out of user mode, or 0.
+    static USER_IRQ_VECTOR: usize = 0;
 }
 
 /// Handle traps (only from kernel).
@@ -161,6 +237,18 @@ unsafe extern "sysv64" fn trap_handler(f: &mut TrapFrame) {
 /// while simulated local IRQs are enabled, so the pre-trap IF state is
 /// always "enabled" here (`was_irq_enabled` consistency in `trap_handler`).
 pub(in crate::arch) fn miri_dispatch_irq(trap_num: u8) {
+    // An interrupt in user mode leaves user mode: as on x86, where the trap
+    // saves the user registers and `RawUserContext::run` returns with the
+    // vector in `trap_num`, and `UserContext::execute` calls the IRQ
+    // callbacks with `PrivilegeLevel::User`. On return, KMiri's `iret`
+    // restores IF, which x86 leaves clear in the kernel until `execute`
+    // turns it on: an interrupt that is also pending by then arrives before
+    // the callbacks of this one, not after.
+    if IN_USER_MODE.load() {
+        IN_USER_MODE.store(false);
+        USER_IRQ_VECTOR.store(trap_num as usize);
+        return;
+    }
     let mut f = TrapFrame {
         trap_num: trap_num as usize,
         rflags: x86_64::registers::rflags::RFlags::INTERRUPT_FLAG.bits() as usize,

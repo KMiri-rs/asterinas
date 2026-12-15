@@ -23,7 +23,23 @@ fn parse_bootloader_name() -> &'static str {
 }
 
 fn parse_kernel_commandline() -> &'static str {
-    ""
+    unsafe extern "Rust" {
+        /// The physical address of the kernel command line that the boot
+        /// loader put in memory (a NUL byte ends it), or 0 if there is none;
+        /// its length without the NUL goes to `len`.
+        fn kern_miri_cmdline(len: *mut usize) -> usize;
+    }
+
+    let mut len = 0;
+    // SAFETY: `len` is valid for writes.
+    let paddr = unsafe { kern_miri_cmdline(&mut len) };
+    if paddr == 0 {
+        return "";
+    }
+    // SAFETY: The boot loader put the command line in reserved memory, which
+    // nothing else uses, and it stays there.
+    let bytes = unsafe { core::slice::from_raw_parts(paddr_to_vaddr(paddr) as *const u8, len) };
+    core::str::from_utf8(bytes).unwrap()
 }
 
 fn parse_initramfs() -> Option<&'static [u8]> {

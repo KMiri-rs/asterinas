@@ -6,6 +6,23 @@ use crate::early_println;
 
 extern crate gimli;
 
+/// Whether the kernel's own entry point (`#[ostd::main]`) runs under miri, rather
+/// than the OSDK test runner's, which `cargo osdk miri` links into every kernel.
+#[cfg(miri)]
+#[doc(hidden)]
+pub static KERNEL_MAIN_RUNS: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// The panic handler of a kernel run under miri that has no `#[ostd::panic_handler]`
+/// of its own: OSTD's default, as natively.
+#[cfg(all(miri, ktest))]
+#[linkage = "weak"]
+// SAFETY: The name does not collide with other symbols.
+#[unsafe(no_mangle)]
+fn __ostd_kernel_panic_handler(info: &core::panic::PanicInfo) -> ! {
+    __ostd_panic_handler(info)
+}
+
 /// The default panic handler for OSTD based kernels.
 ///
 /// The user can override it by defining their own panic handler with the macro

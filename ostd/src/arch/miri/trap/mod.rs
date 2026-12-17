@@ -119,9 +119,13 @@ impl RawUserContext {
             /// Returns 0 for a system call (`out[0]` the number, `out[1..7]`
             /// the arguments), 1 for a page fault (`out[0]` the address,
             /// `out[1]` whether it is a write, `out[2]` whether the page is
-            /// present), or 2 when the program ran for a while without
-            /// entering the kernel. `prev_ret` is the result of the last
-            /// system call. `ctx` tells this user context from the others,
+            /// present), 2 when the program ran for a while without
+            /// entering the kernel, or 4 when it returned (`ret`) from a
+            /// function that the kernel called (a signal handler) to `*pc`.
+            /// `prev_ret` is the result of the last system call, and
+            /// `out[3..6]` hold `rdi`, `rsi`, `rdx`, where the kernel passes
+            /// the arguments of a signal handler. `ctx` tells this user
+            /// context from the others,
             /// and `*pc` is its program counter: KMiri finds the program's
             /// place in its steps by it, and sets it to the place of the
             /// step it returns.
@@ -136,7 +140,10 @@ impl RawUserContext {
         const PAGE_FAULT_TRAPNUM: usize = 14;
 
         loop {
-            let mut out = [0usize; 7];
+            // `out[3..6]`: the registers in which the kernel passes the
+            // arguments of a signal handler that it calls in the program.
+            let g = &self.general;
+            let mut out = [0, 0, 0, g.rdi, g.rsi, g.rdx, 0];
             // The kernel keeps one `UserContext` for each user thread, in
             // place: a fork clones it (`rip` included) for the child.
             let ctx = core::ptr::from_ref(self).addr();
@@ -183,6 +190,11 @@ impl RawUserContext {
                         self.error_code = 0;
                         return;
                     }
+                }
+                4 => {
+                    // `ret` popped the return address off the user stack:
+                    // the kernel's signal frame is above it.
+                    self.general.rsp += 8;
                 }
                 kind => panic!("unknown user step {kind}"),
             }

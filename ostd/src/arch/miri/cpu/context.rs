@@ -100,11 +100,29 @@ impl GsBase {
 }
 
 /// Userspace CPU context, including general-purpose registers and exception information.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Debug)]
 #[repr(C)]
 pub struct UserContext {
     user_context: RawUserContext,
     exception: Option<CpuException>,
+}
+
+impl Default for UserContext {
+    fn default() -> Self {
+        // As on x86 (`x86/cpu/context/mod.rs`): RFLAGS bit 1 is reserved, and
+        // Linux always sets it to 1 on x86. Set the interrupt flag to enable the
+        // reception of external interrupts in user mode. Set the ID flag to
+        // indicate that the CPU supports the CPUID instruction.
+        const USER_MODE_INITIAL_RFLAGS: usize =
+            (1 << 1) | (RFlags::INTERRUPT_FLAG.bits() | RFlags::ID.bits()) as usize;
+
+        let mut user_context = RawUserContext::default();
+        user_context.general.rflags = USER_MODE_INITIAL_RFLAGS;
+        Self {
+            user_context,
+            exception: None,
+        }
+    }
 }
 
 /// General registers.
@@ -298,6 +316,21 @@ impl UserContext {
         self.exception.take()
     }
 
+    /// Gets the value of the RFLAGS register.
+    pub fn rflags(&self) -> usize {
+        self.user_context.general.rflags
+    }
+
+    /// Sets the value of the RFLAGS register.
+    ///
+    /// As on x86, only the bits in [`USER_MODIFIABLE_RFLAGS`] are set or
+    /// cleared. Any other bits will be ignored and will remain unchanged.
+    pub fn set_rflags(&mut self, rflags: usize) {
+        self.user_context.general.rflags = (self.user_context.general.rflags
+            & !USER_MODIFIABLE_RFLAGS)
+            | (rflags & USER_MODIFIABLE_RFLAGS);
+    }
+
     /// Sets the thread-local storage pointer.
     pub fn set_tls_pointer(&mut self, tls: usize) {
         self.set_fsbase(tls)
@@ -324,10 +357,6 @@ impl UserContext {
 
 impl UserContextApiInternal for UserContext {
     fn execute<F: UserModeHooks>(&mut self, hooks: &F) -> ReturnReason {
-        // set interrupt flag so that in user mode it can receive external interrupts
-        // set ID flag which means cpu support CPUID instruction
-        self.user_context.general.rflags |= (RFlags::INTERRUPT_FLAG | RFlags::ID).bits() as usize;
-
         const SYSCALL_TRAPNUM: usize = 0x100;
 
         // Return when it is syscall or cpu exception type is Fault or Trap.
@@ -535,7 +564,6 @@ cpu_context_impl_getter_setter!(
     [r14, set_r14],
     [r15, set_r15],
     [rip, set_rip],
-    [rflags, set_rflags],
     [fsbase, set_fsbase],
     [gsbase, set_gsbase]
 );
@@ -750,3 +778,23 @@ static XSAVE_AREA_SIZE: Once<usize> = Once::new();
 
 /// The max size in bytes of the XSAVE area.
 const MAX_XSAVE_AREA_SIZE: usize = 4096;
+
+#[cfg(ktest)]
+mod test {
+    use super::*;
+    use crate::prelude::*;
+
+    /// As on x86: a user context starts with IF and ID set, and a program
+    /// (`ptrace`, `rt_sigreturn`) changes only the bits it may.
+    #[ktest]
+    fn user_rflags() {
+        let initial = (1 << 1) | (RFlags::INTERRUPT_FLAG | RFlags::ID).bits() as usize;
+        let mut user = UserContext::default();
+        assert_eq!(user.rflags(), initial);
+        user.set_rflags(0);
+        assert_eq!(user.rflags(), initial);
+        let df = RFlags::DIRECTION_FLAG.bits() as usize;
+        user.set_rflags(initial | df);
+        assert_eq!(user.rflags(), initial | df);
+    }
+}

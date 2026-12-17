@@ -147,8 +147,11 @@ impl RawUserContext {
                 0 => {
                     let [nr, a0, a1, a2, a3, a4, a5] = out;
                     // The `syscall` instruction is 2 bytes long, and the
-                    // kernel returns to the address after it.
+                    // kernel returns to the address after it. As on x86, it
+                    // saves that address in RCX and RFLAGS in R11.
                     self.general.rip += 2;
+                    self.general.rcx = self.general.rip;
+                    self.general.r11 = self.general.rflags;
                     self.general.rax = nr;
                     self.general.rdi = a0;
                     self.general.rsi = a1;

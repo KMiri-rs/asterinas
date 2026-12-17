@@ -121,18 +121,34 @@ impl RawUserContext {
             /// `out[1]` whether it is a write, `out[2]` whether the page is
             /// present), or 2 when the program ran for a while without
             /// entering the kernel. `prev_ret` is the result of the last
-            /// system call.
-            fn kern_miri_user_step(prev_ret: usize, out: *mut [usize; 7]) -> usize;
+            /// system call. `ctx` tells this user context from the others,
+            /// and `*pc` is its program counter: KMiri finds the program's
+            /// place in its steps by it, and sets it to the place of the
+            /// step it returns.
+            fn kern_miri_user_step(
+                ctx: usize,
+                pc: *mut usize,
+                prev_ret: usize,
+                out: *mut [usize; 7],
+            ) -> usize;
         }
         const SYSCALL_TRAPNUM: usize = 0x100;
         const PAGE_FAULT_TRAPNUM: usize = 14;
 
         loop {
             let mut out = [0usize; 7];
-            // SAFETY: `out` is valid for writes.
-            match unsafe { kern_miri_user_step(self.general.rax, &mut out) } {
+            // The kernel keeps one `UserContext` for each user thread, in
+            // place: a fork clones it (`rip` included) for the child.
+            let ctx = core::ptr::from_ref(self).addr();
+            // SAFETY: `pc` is valid for reads and writes, and `out` for writes.
+            match unsafe {
+                kern_miri_user_step(ctx, &mut self.general.rip, self.general.rax, &mut out)
+            } {
                 0 => {
                     let [nr, a0, a1, a2, a3, a4, a5] = out;
+                    // The `syscall` instruction is 2 bytes long, and the
+                    // kernel returns to the address after it.
+                    self.general.rip += 2;
                     self.general.rax = nr;
                     self.general.rdi = a0;
                     self.general.rsi = a1;

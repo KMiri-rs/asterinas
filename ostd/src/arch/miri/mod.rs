@@ -210,14 +210,6 @@ unsafe extern "Rust" {
     ///
     /// RAM is written like any other memory. Outside RAM the write is dropped.
     pub(crate) fn kern_miri_mmio_write(ptr: *mut u8, size: usize, value: u64);
-
-    /// Returns a pointer to the `index`-th static in the linker section
-    /// `name`, or null past the last one.
-    pub(crate) fn kern_miri_link_section_item(
-        name: *const u8,
-        name_len: usize,
-        index: usize,
-    ) -> *const ();
 }
 
 /// The type of the typed page, used to inform miri which

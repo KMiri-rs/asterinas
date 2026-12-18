@@ -120,7 +120,7 @@ unsafe fn init() {
 
     let early_cmdline = boot::parse_early_cmdline();
 
-    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
     } else {
         // SAFETY: This function is called only once on the BSP.
@@ -128,11 +128,6 @@ unsafe fn init() {
     });
     #[cfg(not(target_arch = "x86_64"))]
     arch::serial::init(&early_cmdline);
-    // SAFETY: This function is called only once on the BSP.
-    #[cfg(miri)]
-    unsafe {
-        arch::serial::init(&early_cmdline)
-    };
 
     log::init(&early_cmdline);
 
@@ -161,7 +156,7 @@ unsafe fn init() {
     // SAFETY: This function is called only once on the BSP.
     unsafe { arch::late_init_on_bsp() };
 
-    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    #[cfg(target_arch = "x86_64")]
     arch::if_tdx_enabled!({
         // SAFETY: This function is called only once on the BSP.
         unsafe { arch::serial::init(&early_cmdline) };

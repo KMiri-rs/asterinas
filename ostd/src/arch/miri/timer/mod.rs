@@ -39,8 +39,3 @@ pub(crate) fn init() {
     // callback is installed before automatic timer delivery can begin.
     unsafe { kern_miri_set_timer_vector(vector) };
 }
-
-/// Raises the timer vector for an OSTD Miri integration test.
-pub(crate) fn test_raise_irq() {
-    crate::arch::irq::test_raise_irq(TIMER_IRQ.get().unwrap().num());
-}

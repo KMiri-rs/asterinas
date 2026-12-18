@@ -147,19 +147,7 @@ unsafe extern "Rust" {
     /// Zero `page_count` of pages out. The first page starts at `paddr`.
     pub(crate) fn kern_miri_zero(paddr: usize, page_count: usize);
 
-    // u8, u16, u32, u64 untyped read/write operation and untyped copy operation. If the operated `ptr` points to a unused or typed memory, this operation will be treated as UB.
-
-    pub(crate) fn kern_miri_read_u8_untyped(ptr: *const u8) -> u8;
-
-    pub(crate) fn kern_miri_write_u8_untyped(ptr: *mut u8, value: u8);
-
-    pub(crate) fn kern_miri_copy_untyped(dst: *const u8, src: *const u8, len: usize);
-
-    pub(crate) fn kern_miri_log(info: usize);
-
     pub(crate) fn kern_miri_copy(dst: *mut u8, src: *const u8, len: usize);
-
-    pub(crate) fn kern_miri_get_cpu_local_va(cpu_local_va: usize) -> usize;
 
     /// Returns the number of CPUs of the machine.
     pub(crate) fn kern_miri_cpu_count() -> usize;
@@ -183,8 +171,6 @@ unsafe extern "Rust" {
     pub(crate) fn kern_miri_copy_cpu_local_section(dst: *mut u8);
 
     fn miri_write_to_stdout(bytes: &[u8]);
-
-    pub fn kern_miri_record_time(index: usize);
 
     pub(crate) fn kern_miri_get_cpu_local_base() -> usize;
 

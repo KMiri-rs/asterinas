@@ -37,7 +37,7 @@ const STACK_SIZE_IN_PAGES: u32 =
 /// The default kernel stack size of a task, specified in pages.
 const DEFAULT_STACK_SIZE_IN_PAGES: u32 = 128;
 
-pub const KERNEL_STACK_SIZE: usize = STACK_SIZE_IN_PAGES as usize * PAGE_SIZE;
+const KERNEL_STACK_SIZE: usize = STACK_SIZE_IN_PAGES as usize * PAGE_SIZE;
 
 #[derive(Debug)]
 pub(super) struct KernelStack {

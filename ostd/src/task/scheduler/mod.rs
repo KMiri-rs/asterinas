@@ -493,66 +493,12 @@ pub(crate) fn unpark_target(runnable: Arc<Task>) {
     }
 }
 
-///
-#[cfg(miri)]
-pub(super) fn kernel_task_entry(_temp: usize) {
-    // See `switch_to_task` for why we need this.
-    crate::arch::irq::enable_local();
-    // SAFETY: The new task is switched on a CPU for the first time, `after_switching_to`
-    // hasn't been called yet.
-    unsafe { processor::after_switching_to() };
-    miri_println!("[kernel_task_entry]");
-
-    let current_task =
-        Task::current().expect("no current task, it should have current task in kernel task entry");
-
-    let task_func = unsafe { &mut current_task.func.get() };
-    let task_func = task_func
-        .take()
-        .expect("task function is `None` when trying to run");
-    task_func();
-
-    #[cfg(not(miri))]
-    exit_current();
-    #[cfg(miri)]
-    kmiri_exit_current();
-}
-
-#[expect(missing_docs)]
-unsafe extern "Rust" {
-    // FIXME: remove the `arg` input and make func take nothing
-    /// Creates a KMiri thread for a new task and returns its id, which the
-    /// caller stores in the task's context.
-    pub fn miri_create_new_thread(
-        func: fn(usize),
-        arg: usize,
-        stack_end: usize,
-        stack_size: usize,
-    ) -> usize;
-
-    /// Switches to the KMiri thread whose id was read from the next task's context.
-    pub fn miri_switch_to(thread: usize);
-
-    /// Like `miri_switch_to`, after the current (exiting) task's entry returns.
-    pub fn miri_switch_to_after_return(thread: usize);
-
-    pub fn miri_load_cpu_local(addr: *const u8) -> *const u8;
-}
-
 /// Enqueues a newly built task.
 ///
 /// Note that the new task is not guaranteed to run at once.
 #[track_caller]
 pub(super) fn run_new_task(runnable: Arc<Task>) {
-    let preempt_cpu = scheduler_singleton().enqueue(runnable.clone(), EnqueueFlags::Spawn);
-
-    // FIXME: need to handle multi-cpu switch/preempt.
-    let stack_end = runnable.kstack.end_vaddr();
-    let stack_size = super::kernel_stack::KERNEL_STACK_SIZE;
-    miri_println!(
-        "unnable.kstack.end_vaddr=0x{stack_end:x} stack_size=0x{stack_size:x} stack_range=0x{:x}..0x{stack_end:x}",
-        stack_end - stack_size,
-    );
+    let preempt_cpu = scheduler_singleton().enqueue(runnable, EnqueueFlags::Spawn);
     if let Some(preempt_cpu_id) = preempt_cpu {
         set_need_preempt(preempt_cpu_id);
     }
@@ -578,8 +524,6 @@ fn set_need_preempt(cpu_id: CpuId) {
 #[track_caller]
 pub(super) fn exit_current() -> ! {
     let mut is_first_try = true;
-    // Retry 100 times and do nothing.
-    let mut retry = 100;
 
     reschedule(|local_rq: &mut dyn LocalRunQueue| {
         let next_task_opt = if is_first_try {
@@ -592,47 +536,13 @@ pub(super) fn exit_current() -> ! {
         };
 
         if let Some(next_task) = next_task_opt {
-            return ReschedAction::SwitchTo(next_task.clone());
-        }
-        retry -= 1;
-        if retry == 0 {
-            ReschedAction::DoNothing
+            ReschedAction::SwitchTo(next_task.clone())
         } else {
             ReschedAction::Retry
         }
     });
 
     unreachable!()
-}
-
-/// This should align with `exit_current`, but should normally return,
-/// because kmiri handles the task/thread switch.
-#[cfg(miri)]
-pub(super) fn kmiri_exit_current() {
-    let mut is_first_try = true;
-    // Retry 100 times and do nothing.
-    let mut retry = 100;
-
-    reschedule(|local_rq: &mut dyn LocalRunQueue| {
-        let next_task_opt = if is_first_try {
-            is_first_try = false;
-            let should_pick_next = local_rq.update_current(UpdateFlags::Exit);
-            let _current = local_rq.dequeue_current();
-            should_pick_next.then(|| local_rq.pick_next())
-        } else {
-            local_rq.try_pick_next()
-        };
-
-        if let Some(next_task) = next_task_opt {
-            return ReschedAction::ExitTo(next_task.clone());
-        }
-        retry -= 1;
-        if retry == 0 {
-            ReschedAction::DoNothing
-        } else {
-            ReschedAction::Retry
-        }
-    });
 }
 
 /// Yields execution.
@@ -662,7 +572,7 @@ where
     // race conditions, we should do this before making the decision.
     cpu_local::clear_need_preempt();
 
-    let (next_task, switch_kind) = loop {
+    let next_task = loop {
         let mut action = ReschedAction::DoNothing;
         scheduler_singleton().mut_local_rq_with(&mut |rq| {
             action = f(rq);
@@ -676,11 +586,7 @@ where
                 continue;
             }
             ReschedAction::SwitchTo(next_task) => {
-                break (next_task, processor::SwitchKind::Resume);
-            }
-            #[cfg(miri)]
-            ReschedAction::ExitTo(next_task) => {
-                break (next_task, processor::SwitchKind::Exit);
+                break next_task;
             }
         };
     };
@@ -691,7 +597,7 @@ where
     // FIXME: The scheduler decision and context switching are not atomic, which can lead to some
     // strange behavior even if the scheduler is implemented correctly. See "Problem 2" at
     // <https://github.com/asterinas/asterinas/issues/1633> for details.
-    processor::switch_to_task(next_task, switch_kind);
+    processor::switch_to_task(next_task);
 }
 
 /// Possible actions of a rescheduling.
@@ -702,7 +608,4 @@ enum ReschedAction {
     Retry,
     /// Switch to target task.
     SwitchTo(Arc<Task>),
-    /// Finish the current Miri entry before switching to the target task.
-    #[cfg(miri)]
-    ExitTo(Arc<Task>),
 }

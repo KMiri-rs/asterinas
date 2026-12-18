@@ -4,7 +4,11 @@ use alloc::sync::Arc;
 use core::{ptr::NonNull, sync::atomic::Ordering};
 
 use super::{POST_SCHEDULE_HANDLER, PRE_SCHEDULE_HANDLER, Task};
-use crate::{arch::task, cpu_local_cell, irq::DisabledLocalIrqGuard};
+use crate::{
+    arch::task::{context_switch, first_context_switch},
+    cpu_local_cell,
+    irq::DisabledLocalIrqGuard,
+};
 
 cpu_local_cell! {
     /// The `Arc<Task>` (casted by [`Arc::into_raw`]) that is the current task.
@@ -19,10 +23,6 @@ cpu_local_cell! {
 ///
 /// It returns `None` if the function is called in the bootstrap context.
 pub(super) fn current_task() -> Option<NonNull<Task>> {
-    miri_println!(
-        "[current_task] &CURRENT_TASK_PTR={:p}",
-        &raw const CURRENT_TASK_PTR,
-    );
     NonNull::new(CURRENT_TASK_PTR.load().cast_mut())
 }
 
@@ -36,7 +36,7 @@ pub(super) fn current_task() -> Option<NonNull<Task>> {
 /// This function will panic if called while holding preemption locks or with
 /// local IRQ disabled.
 #[track_caller]
-pub(super) fn switch_to_task(next_task: Arc<Task>, kind: SwitchKind) {
+pub(super) fn switch_to_task(next_task: Arc<Task>) {
     super::atomic_mode::might_sleep();
 
     // SAFETY: RCU read-side critical sections disables preemption. By the time
@@ -53,14 +53,6 @@ pub(super) fn switch_to_task(next_task: Arc<Task>, kind: SwitchKind) {
     // CPU, its context can be used exclusively.
     let next_task_ctx_ptr = next_task.ctx().get().cast_const();
 
-    // KMiri resumes the next task's thread, whose id is in the next context
-    // (where native code reads the registers to resume from). Read it now, while
-    // the context is exclusively ours; do not keep the `Arc` or the address: this
-    // frame stays suspended until it is switched back to.
-    // SAFETY: We have exclusive access to the next context (see above).
-    #[cfg(miri)]
-    let miri_next_thread = unsafe { (*next_task_ctx_ptr).kmiri_thread };
-
     let current_task_ptr = CURRENT_TASK_PTR.load();
     CURRENT_TASK_PTR.store(Arc::into_raw(next_task));
     debug_assert!(PREVIOUS_TASK_PTR.load().is_null());
@@ -69,7 +61,6 @@ pub(super) fn switch_to_task(next_task: Arc<Task>, kind: SwitchKind) {
     // We must disable IRQs when switching, see `after_switching_to`.
     core::mem::forget(irq_guard);
 
-    #[cfg(not(miri))]
     let current_task_ctx_ptr = if !current_task_ptr.is_null() {
         // SAFETY: The pointer is set by `switch_to_task` and is guaranteed to be
         // built with `Arc::into_raw`. It will only be dropped as a previous task,
@@ -82,48 +73,23 @@ pub(super) fn switch_to_task(next_task: Arc<Task>, kind: SwitchKind) {
         // 1. We have exclusive access to the next context (see above).
         // 2. The next context is valid (because it is either correctly initialized or written by a
         //    previous `context_switch`).
-        unsafe { task::first_context_switch(next_task_ctx_ptr) };
+        unsafe { first_context_switch(next_task_ctx_ptr) };
         // We've switched to the first task on the current CPU.
         unreachable!("`first_context_switch` should never return");
     };
 
-    miri_println!(
-        "[switch_to_task] next_thread={}",
-        miri_next_thread
-    );
-
-    match kind {
-        #[cfg(miri)]
-        SwitchKind::Exit => {
-            // Let the exiting entry return before the successor starts. It will
-            // release PREVIOUS_TASK_PTR through its own after_switching_to call.
-            unsafe {
-                crate::task::scheduler::miri_switch_to_after_return(miri_next_thread);
-            }
-        }
-        SwitchKind::Resume => {
-            // SAFETY:
-            // 1. We have exclusive access to both contexts (see above).
-            // 2. The next context was initialized or written by context_switch.
-            unsafe {
-                // The native exit path may never return; on-stack variables
-                // must be safe to forget, as before.
-                #[cfg(not(miri))]
-                task::context_switch(next_task_ctx_ptr, current_task_ctx_ptr);
-                #[cfg(miri)]
-                crate::task::scheduler::miri_switch_to(miri_next_thread);
-            }
-
-            // SAFETY: The task just switched back; cleanup has not run yet.
-            unsafe { after_switching_to() };
-        }
+    // SAFETY:
+    // 1. We have exclusive access to both the current context and the next context (see above).
+    // 2. The next context is valid (because it is either correctly initialized or written by a
+    //    previous `context_switch`).
+    unsafe {
+        // This function may not return, for example, when the current task exits. So make sure
+        // that all variables on the stack can be forgotten without causing resource leakage.
+        context_switch(next_task_ctx_ptr, current_task_ctx_ptr);
     }
-}
 
-pub(super) enum SwitchKind {
-    Resume,
-    #[cfg(miri)]
-    Exit,
+    // SAFETY: The task is just switched back, `after_switching_to` hasn't been called yet.
+    unsafe { after_switching_to() };
 }
 
 fn before_switching_to(next_task: &Task, irq_guard: &DisabledLocalIrqGuard) {
@@ -151,15 +117,6 @@ fn before_switching_to(next_task: &Task, irq_guard: &DisabledLocalIrqGuard) {
 ///
 /// This function must be called only once after switching to a task.
 pub(super) unsafe fn after_switching_to() {
-    // Miri models tasks as separate threads. Acquire the release CAS performed
-    // by before_switching_to, including caller writes made after task creation.
-    // An RMW observes the latest modification, unlike a weak-memory load, and
-    // leaves the flag unchanged without yielding outside the OSTD scheduler.
-    // SAFETY: CURRENT_TASK_PTR owns an Arc reference after switching. Borrow
-    // only the atomic field until the publication handshake has completed.
-    #[cfg(miri)]
-    unsafe { &(*CURRENT_TASK_PTR.load()).switched_to_cpu }.fetch_or(false, Ordering::Acquire);
-
     // Release the previous task.
     let prev = PREVIOUS_TASK_PTR.load();
     let prev = if !prev.is_null() {

@@ -162,23 +162,26 @@ pub fn miri_main(attr: TokenStream, item: TokenStream) -> TokenStream {
         #linkage
         #[unsafe(no_mangle)]
         extern "Rust" fn __ostd_main() {
-            #main_fn_name();
+            // The test is the first task of the kernel. When it returns, the
+            // tasks that it left behind finish, and the machine powers off.
+            ::ostd::task::TaskOptions::new(|| {
+                #main_fn_name();
 
-            let task0 = move || {
-                ostd::miri_println!("Hello from task0!");
-            };
+                loop {
+                    let switches = ::ostd::arch::task::context_switches();
+                    ::ostd::task::Task::yield_now();
+                    if ::ostd::arch::task::context_switches() == switches {
+                        break;
+                    }
+                }
+                ::ostd::power::poweroff(::ostd::power::ExitCode::Success);
+            })
+            .data(())
+            .spawn()
+            .unwrap();
 
-            let task0 = alloc::sync::Arc::new(
-                ostd::task::TaskOptions::new(task0)
-                    .data(())
-                    .build()
-                    .unwrap(),
-            );
-
-            task0.run();
-            ostd::task::Task::yield_now();
-
-            ostd::miri_println!("__ostd_main finished running");
+            ::ostd::task::Task::yield_now();
+            ::core::unreachable!("the boot context is never switched back to");
         }
 
         #[cfg(miri)]

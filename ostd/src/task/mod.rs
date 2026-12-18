@@ -79,7 +79,6 @@ impl Task {
     /// It returns `None` if the function is called in the bootstrap context.
     pub fn current() -> Option<CurrentTask> {
         let current_task = current_task()?;
-        miri_println!("current_task={current_task:p}");
 
         // SAFETY: `current_task` is the current task.
         Some(unsafe { CurrentTask::new(current_task) })
@@ -214,22 +213,9 @@ impl TaskOptions {
         let kstack = KernelStack::new_with_guard_page()?;
 
         let mut ctx = TaskContext::new();
-        #[cfg(not(miri))]
         ctx.set_instruction_pointer(
             crate::arch::task::kernel_task_entry_wrapper as *const () as usize,
         );
-        #[cfg(miri)]
-        {
-            // SAFETY: The thread starts at `kernel_task_entry` on this task's kernel stack.
-            ctx.kmiri_thread = unsafe {
-                scheduler::miri_create_new_thread(
-                    scheduler::kernel_task_entry,
-                    0,
-                    kstack.end_vaddr(),
-                    kernel_stack::KERNEL_STACK_SIZE,
-                )
-            };
-        }
         // We should reserve space for the return address in the stack, otherwise
         // we will write across the page boundary due to the implementation of
         // the context switch.

@@ -41,21 +41,6 @@ macro_rules! miri_println {
     }};
 }
 
-/// Record time in kmiri.
-#[macro_export]
-macro_rules! miri_record {
-    ($index:expr) => {
-        #[cfg(miri)]
-        $crate::arch::kern_miri_record_time($index);
-    };
-    ($index1:expr, $index2:expr) => {
-        #[cfg(miri)]
-        $crate::arch::kern_miri_record_time($index1);
-        #[cfg(miri)]
-        $crate::arch::kern_miri_record_time($index2);
-    };
-}
-
 #[cfg_attr(miri, path = "arch/miri/mod.rs")]
 #[cfg_attr(all(target_arch = "x86_64", not(miri)), path = "arch/x86/mod.rs")]
 #[cfg_attr(all(target_arch = "riscv64", not(miri)), path = "arch/riscv/mod.rs")]

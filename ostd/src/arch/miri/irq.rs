@@ -39,7 +39,6 @@ unsafe extern "Rust" {
     fn kern_miri_irq_disable();
     fn kern_miri_irq_enable();
     fn kern_miri_register_irq_entry(entry: extern "Rust" fn(u8));
-    fn kern_miri_test_raise_irq(vector: u8);
     fn kern_miri_send_ipi(cpu: usize, vector: u8);
     fn kern_miri_halt();
 }
@@ -67,11 +66,6 @@ pub(crate) fn init() {
     // SAFETY: Called once on the BSP, before any timer vector or test IRQ is set up.
     // The retained Rust entry dispatches the vector through the native trap path.
     unsafe { kern_miri_register_irq_entry(miri_irq_entry) };
-}
-
-pub(crate) fn test_raise_irq(vector: u8) {
-    // SAFETY: KMiri validates the vector and invokes the registered Rust entry.
-    unsafe { kern_miri_test_raise_irq(vector) };
 }
 
 pub struct CallbackElement {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The RISC-V boot module defines the entrypoints of Asterinas.
+//! The boot module defines the entrypoints of Asterinas on KMiri.
 
 pub mod smp;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Platform-specific code for the RISC-V platform.
+//! Platform-specific code for the machine that KMiri models, an x86 PC.
 
 pub mod boot;
 pub mod cpu;

@@ -6,7 +6,10 @@ pub mod boot;
 pub mod cpu;
 pub mod device;
 pub mod io;
-pub mod iommu;
+// The IOMMU code is x86's. It looks for the DMAR table in ACPI; KMiri's machine
+// has none, so the kernel finds that there is no IOMMU, as on such a PC.
+#[path = "../x86/iommu/mod.rs"]
+pub(crate) mod iommu;
 pub mod irq;
 pub mod kernel;
 pub mod mm;
@@ -17,6 +20,11 @@ pub mod qemu;
 #[path = "../x86/serial.rs"]
 pub mod serial;
 pub mod task;
+// The TDX guest code is x86's. `if_tdx_enabled!` below never takes the TDX
+// branch, so nothing here runs.
+#[cfg(feature = "cvm_guest")]
+#[path = "../x86/tdx_guest.rs"]
+pub(crate) mod tdx_guest;
 pub mod timer;
 pub mod trap;
 pub mod vm;
@@ -39,6 +47,14 @@ pub(crate) unsafe fn late_init_on_bsp() {
 
     // SAFETY: We're on the BSP and we're ready to boot all APs.
     unsafe { crate::boot::smp::boot_all_aps() };
+
+    if_tdx_enabled!({
+    } else {
+        match iommu::init(&io_mem_builder) {
+            Ok(_) => {}
+            Err(err) => crate::warn!("IOMMU initialization error: {:?}", err),
+        }
+    });
 
     // SAFETY: The I/O APICs, the only system devices this arch drives through
     // MMIO, have been removed from the builder by `irq::chip::init`. Its

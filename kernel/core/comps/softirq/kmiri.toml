@@ -18,3 +18,7 @@ trace = false
 [ioapic]
 
 [acpi]
+
+# COM1, the serial port of a PC: the console of the kernel.
+[[uart16550]]
+port_base = 0x3f8

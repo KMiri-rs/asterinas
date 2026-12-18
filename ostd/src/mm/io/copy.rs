@@ -162,13 +162,7 @@ unsafe impl Memcpy<Infallible> for Infallible {
         // <https://github.com/asterinas/asterinas/pull/1001#discussion_r1667317406>.
 
         // SAFETY: The safety is upheld by the caller.
-        #[cfg(not(miri))]
-        unsafe {
-            core::intrinsics::volatile_copy_memory(dst, src, len)
-        };
-        // SAFETY: A magic kmiri intrinsic copy.
-        #[cfg(miri)]
-        crate::arch::kern_miri_copy(dst, src, len);
+        unsafe { core::intrinsics::volatile_copy_memory(dst, src, len) };
     }
 }
 

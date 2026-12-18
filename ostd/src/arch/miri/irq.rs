@@ -179,6 +179,10 @@ pub(crate) fn enable_local_and_halt() {
     unsafe { kern_miri_halt() };
 }
 
-pub(crate) fn disable_local_and_halt() {
+pub(crate) fn disable_local_and_halt() -> ! {
     disable_local();
+    loop {
+        // SAFETY: Halting the CPU has no safety requirements.
+        unsafe { kern_miri_halt() };
+    }
 }

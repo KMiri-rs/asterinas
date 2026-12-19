@@ -181,9 +181,10 @@ unsafe extern "Rust" {
         stack_size: usize,
     );
 
-    /// Copies the CPU-local section to the virtual address `dst`, as a byte copy
-    /// would, but keeping each variable a separate object.
-    pub(crate) fn kern_miri_copy_cpu_local_section(dst: *mut u8);
+    /// Copies the link section named by the `name_len` bytes at `name` to the
+    /// virtual address `dst`, as a byte copy would, but keeping each variable
+    /// of the section a separate object. KMiri does this for `.cpu_local`.
+    pub(crate) fn kern_miri_link_section_copy(name: *const u8, name_len: usize, dst: *mut u8);
 
     fn miri_write_to_stdout(bytes: &[u8]);
 

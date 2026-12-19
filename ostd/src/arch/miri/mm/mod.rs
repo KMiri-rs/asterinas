@@ -113,6 +113,46 @@ pub(crate) unsafe fn sync_dma_range(_range: Range<Vaddr>, _is_from_device: bool)
 }
 
 unsafe extern "Rust" {
+    /// Tells KMiri that the kernel hands the `len` bytes at `ptr` to devices
+    /// until `kern_miri_dma_unmap(ptr, len)`: to read (`direction` 0), to
+    /// write (1) or both (2). KMiri reports a device that accesses RAM
+    /// otherwise.
+    fn kern_miri_dma_map(ptr: *const u8, len: usize, direction: usize);
+
+    /// Tells KMiri that the kernel takes back what
+    /// `kern_miri_dma_map(ptr, len, _)` handed to devices.
+    fn kern_miri_dma_unmap(ptr: *const u8, len: usize);
+}
+
+/// Tells KMiri that devices may access the frames of `pa_range` from now on:
+/// read them if `device_reads`, write them if `device_writes`.
+///
+/// Each frame is handed over on its own, as `iommu::map` maps each: a DMA
+/// object can be split at a page boundary and its parts dropped apart.
+pub(crate) fn dma_handed_over(pa_range: &Range<Paddr>, device_reads: bool, device_writes: bool) {
+    let direction = match (device_reads, device_writes) {
+        (true, false) => 0,
+        (false, true) => 1,
+        _ => 2,
+    };
+    for paddr in pa_range.clone().step_by(PAGE_SIZE) {
+        let ptr = crate::mm::paddr_to_vaddr(paddr) as *const u8;
+        // SAFETY: KMiri records the range and accesses nothing.
+        unsafe { kern_miri_dma_map(ptr, PAGE_SIZE, direction) };
+    }
+}
+
+/// Tells KMiri that devices may no longer access the frames of `pa_range`,
+/// which [`dma_handed_over`] handed to them.
+pub(crate) fn dma_taken_back(pa_range: &Range<Paddr>) {
+    for paddr in pa_range.clone().step_by(PAGE_SIZE) {
+        let ptr = crate::mm::paddr_to_vaddr(paddr) as *const u8;
+        // SAFETY: KMiri drops its record of the range and accesses nothing.
+        unsafe { kern_miri_dma_unmap(ptr, PAGE_SIZE) };
+    }
+}
+
+unsafe extern "Rust" {
     /// Activates the page table with the root physical address `root_paddr`
     /// as the currently used page table. When `miri` performs this operation,
     /// it will recursively traverse the page table nodes starting from `root_paddr`.

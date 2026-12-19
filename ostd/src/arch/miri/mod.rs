@@ -164,9 +164,6 @@ unsafe extern "Rust" {
         slot_size: usize,
     );
 
-    /// Zero `page_count` of pages out. The first page starts at `paddr`.
-    pub(crate) fn kern_miri_zero(paddr: usize, page_count: usize);
-
     /// Returns the number of CPUs of the machine.
     pub(crate) fn kern_miri_cpu_count() -> usize;
 

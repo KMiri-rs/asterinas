@@ -58,17 +58,14 @@ impl FrameAllocOptions {
             .map(|paddr| Frame::from_unused(paddr, metadata).unwrap())
             .ok_or(Error::NoMemory)?;
 
-        let paddr = frame.paddr();
         if self.zeroed {
+            let addr = paddr_to_vaddr(frame.paddr()) as *mut u8;
             // SAFETY: The newly allocated frame is guaranteed to be valid.
-            #[cfg(not(miri))]
             unsafe {
-                let vaddr = paddr_to_vaddr(paddr) as *mut u8;
-                core::ptr::write_bytes(vaddr, 0, PAGE_SIZE)
-            };
-            #[cfg(miri)]
-            unsafe {
-                crate::arch::kern_miri_zero(paddr, 1);
+                #[cfg(not(miri))]
+                core::ptr::write_bytes(addr, 0, PAGE_SIZE);
+                #[cfg(miri)]
+                crate::arch::mm::write_bytes(addr, 0, PAGE_SIZE);
             }
         }
 
@@ -103,12 +100,6 @@ impl FrameAllocOptions {
             })
             .ok_or(Error::NoMemory)?;
 
-        // The pages the segment covers. Natively the byte count `nframes * PAGE_SIZE`
-        // is what the allocator and the zeroing below use, so tell KMiri the same
-        // range (the product wraps if overflow checks are off).
-        #[cfg(miri)]
-        let segment_pages = segment.size() / PAGE_SIZE;
-
         if self.zeroed {
             let addr = paddr_to_vaddr(segment.paddr()) as *mut u8;
             // SAFETY: The newly allocated segment is guaranteed to be valid.
@@ -116,7 +107,7 @@ impl FrameAllocOptions {
                 #[cfg(not(miri))]
                 core::ptr::write_bytes(addr, 0, nframes * PAGE_SIZE);
                 #[cfg(miri)]
-                crate::arch::kern_miri_zero(segment.paddr(), segment_pages);
+                crate::arch::mm::write_bytes(addr, 0, nframes * PAGE_SIZE);
             }
         }
 

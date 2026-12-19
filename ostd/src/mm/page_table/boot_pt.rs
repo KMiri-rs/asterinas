@@ -82,7 +82,7 @@ pub(crate) unsafe fn dismiss() {
                 // SAFETY: this callback is called only once even though the walk traverses all ptes.
                 #[cfg(miri)]
                 unsafe {
-                    crate::arch::kern_miri_zero(pa, 1);
+                    crate::arch::mm::write_bytes(paddr_to_vaddr(pa) as *mut u8, 0, PAGE_SIZE);
                 }
                 if !flags.contains(PTE_POINTS_TO_FIRMWARE_PT) {
                     // SAFETY: The pointed frame is allocated and forgotten with `into_raw`.
@@ -297,16 +297,17 @@ impl<E: PteTrait, C: PagingConstsTrait> BootPageTable<E, C> {
         // Zero it out.
         let vaddr = paddr_to_vaddr(frame_paddr) as *mut u8;
         // SAFETY: The allocated frame is valid to write.
-        #[cfg(not(miri))]
         unsafe {
-            core::ptr::write_bytes(vaddr, 0, PAGE_SIZE)
-        };
+            #[cfg(not(miri))]
+            core::ptr::write_bytes(vaddr, 0, PAGE_SIZE);
+            #[cfg(miri)]
+            crate::arch::mm::write_bytes(vaddr, 0, PAGE_SIZE);
+        }
 
         // SAFETY: kmiri allocates and retypes the page.
         #[cfg(miri)]
         unsafe {
-            use crate::arch::{PageType, kern_miri_retype_pages, kern_miri_zero};
-            kern_miri_zero(frame_paddr, 1);
+            use crate::arch::{PageType, kern_miri_retype_pages};
             kern_miri_retype_pages(frame_paddr, 1, PageType::PageTable, C::PTE_SIZE);
         }
 

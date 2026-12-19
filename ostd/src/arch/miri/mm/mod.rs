@@ -487,6 +487,19 @@ pub(crate) fn __memset_fallible(dst: *mut u8, value: u8, size: usize) -> usize {
     rcx
 }
 
+/// Sets `count` bytes at `dst` to `val`, as `core::ptr::write_bytes` does. It
+/// also reaches a frame that is not Rust memory yet (one fresh from the frame
+/// allocator), which a Rust write cannot under KMiri.
+///
+/// # Safety
+///
+/// The range must be valid for writes, as for `core::ptr::write_bytes`.
+pub(crate) unsafe fn write_bytes(dst: *mut u8, val: u8, count: usize) {
+    // SAFETY: The caller guarantees that the range is valid for writes. With
+    // no place to describe a fault, none may happen.
+    unsafe { kern_miri_fill(dst, val, count, core::ptr::null_mut()) };
+}
+
 /// Atomically loads a `u32` from `ptr` and zero-extends it, or returns `!0` if
 /// the load faults and the fault cannot be resolved, as
 /// `ostd/src/arch/x86/mm/atomic_load_fallible.S` does.

@@ -40,7 +40,7 @@ unsafe extern "Rust" {
     fn kern_miri_irq_enable();
     fn kern_miri_register_irq_entry(entry: extern "Rust" fn(u8));
     fn kern_miri_send_ipi(cpu: usize, vector: u8);
-    fn kern_miri_halt();
+    fn kern_miri_wait_for_interrupt(enable_irq: bool);
 }
 
 pub(crate) fn enable_local() {
@@ -170,13 +170,13 @@ impl HwCpuId {
 }
 
 pub(crate) fn enable_local_and_halt() {
-    unsafe { kern_miri_halt() };
+    unsafe { kern_miri_wait_for_interrupt(true) };
 }
 
 pub(crate) fn disable_local_and_halt() -> ! {
     disable_local();
     loop {
         // SAFETY: Halting the CPU has no safety requirements.
-        unsafe { kern_miri_halt() };
+        unsafe { kern_miri_wait_for_interrupt(true) };
     }
 }

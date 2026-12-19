@@ -28,7 +28,10 @@ pub mod task;
 #[cfg(feature = "cvm_guest")]
 #[path = "../x86/tdx_guest.rs"]
 pub(crate) mod tdx_guest;
-pub mod timer;
+// The timers are x86's: the timer of each CPU's local APIC, which the boot
+// CPU calibrates against the PIT.
+#[path = "../x86/timer/mod.rs"]
+mod timer;
 pub mod trap;
 pub mod vm;
 
@@ -42,11 +45,13 @@ pub(crate) unsafe fn late_init_on_bsp() {
     let io_mem_builder = unsafe { io::construct_io_mem_allocator_builder() };
 
     irq::init();
+
+    kernel::apic::init(&io_mem_builder).expect("APIC doesn't exist");
     irq::chip::init(&io_mem_builder);
-    irq::init_ipi();
+    irq::ipi::init();
 
     kernel::tsc::init_tsc_freq();
-    timer::init();
+    timer::init_on_bsp();
 
     // SAFETY: We're on the BSP and we're ready to boot all APs.
     unsafe { crate::boot::smp::boot_all_aps() };
@@ -59,8 +64,9 @@ pub(crate) unsafe fn late_init_on_bsp() {
         }
     });
 
-    // SAFETY: The I/O APICs, the only system devices this arch drives through
-    // MMIO, have been removed from the builder by `irq::chip::init`. Its
+    // SAFETY: The local APIC and the I/O APICs, the system devices this arch
+    // drives through MMIO, have been removed from the builder by
+    // `kernel::apic::init` and `irq::chip::init`. Its
     // console is a KMiri shim, and sensitive ports are collected from their
     // linker section.
     unsafe { crate::io::init(io_mem_builder) };
@@ -95,8 +101,7 @@ pub fn read_random() -> Option<u64> {
 }
 
 pub(crate) unsafe fn init_on_ap() {
-    // On x86 this starts the AP's local timer. KMiri's timer interrupts are not
-    // per CPU yet, so there is nothing to start.
+    timer::init_on_ap();
 }
 
 /// Returns the frequency of TSC. The unit is Hz.
@@ -155,9 +160,6 @@ unsafe extern "Rust" {
     /// or when `kern_miri_pool_died` says so. A range that overlaps a live
     /// block is reported as undefined behavior.
     pub(crate) fn kern_miri_pool_born(ptr: *mut u8, size: usize, align: usize);
-
-    /// Returns the hardware ID of the current CPU, its index among the CPUs of the machine.
-    pub(crate) fn kern_miri_current_cpu() -> usize;
 
     /// Starts CPU `cpu`, which runs `func(arg)` on the stack that ends at
     /// `stack_end`. Everything the caller did before happens before the CPU's

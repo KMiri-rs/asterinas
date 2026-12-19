@@ -104,16 +104,11 @@ impl<const SLOT_SIZE: usize> Slab<SLOT_SIZE> {
         let head_paddr = slab.paddr();
         let head_vaddr = paddr_to_vaddr(head_paddr);
 
-        // SAFETY: Mark meta pages as Slab in miri.
+        // SAFETY: The page was just allocated. On KMiri it is one block of Rust
+        // memory from here on; the heap announces the objects in its slots.
         #[cfg(miri)]
         unsafe {
-            crate::arch::kern_miri_retype_pages(
-                head_paddr,
-                1,
-                crate::arch::PageType::Slab,
-                SLOT_SIZE,
-            );
-            // zeroed is false, so no need to call kern_miri_zero
+            crate::arch::kern_miri_pool_born(head_vaddr as *mut u8, PAGE_SIZE, PAGE_SIZE);
         }
 
         // Push each slot to the free list.

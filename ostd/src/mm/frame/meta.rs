@@ -576,14 +576,14 @@ fn alloc_meta_frames(tot_nr_frames: usize) -> (usize, Paddr) {
     )
     .unwrap();
 
-    // SAFETY: Mark meta pages as Slab in miri.
+    // SAFETY: The pages were just allocated. On KMiri they are one block of
+    // Rust memory from here on.
     #[cfg(miri)]
     unsafe {
-        crate::arch::kern_miri_retype_pages(
-            paddr,
-            nr_meta_pages,
-            crate::arch::PageType::Slab,
-            size_of::<MetaSlot>(),
+        crate::arch::kern_miri_pool_born(
+            paddr_to_vaddr(paddr) as *mut u8,
+            nr_meta_pages * PAGE_SIZE,
+            PAGE_SIZE,
         );
     }
 
@@ -592,6 +592,19 @@ fn alloc_meta_frames(tot_nr_frames: usize) -> (usize, Paddr) {
     // Initialize the metadata slots.
     for i in 0..tot_nr_frames {
         let slot = (slots + i * size_of::<MetaSlot>()) as *mut MetaSlot;
+        // SAFETY: The slot is in the block announced above and holds no object
+        // yet. Each metadata slot is an object of its own to KMiri: an access
+        // to one slot cannot reach the next one, and the aliasing model tracks
+        // the slots apart (as one object the whole area is several times
+        // slower to check).
+        #[cfg(miri)]
+        let slot = unsafe {
+            crate::arch::kern_miri_object_born(
+                slot as *mut u8,
+                size_of::<MetaSlot>(),
+                align_of::<MetaSlot>(),
+            )
+        } as *mut MetaSlot;
         // SAFETY: The memory is successfully allocated with `tot_nr_frames`
         // slots so the index must be within the range.
         // SAFETY: The memory is just allocated so we have exclusive access and

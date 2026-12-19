@@ -17,7 +17,10 @@
 //! unmapped and freed: what was on the stack is gone from then on.
 
 use crate::{
-    arch::mm::{PageTableEntry, current_page_table_paddr},
+    arch::{
+        kern_miri_pool_born,
+        mm::{PageTableEntry, current_page_table_paddr},
+    },
     mm::{
         PAGE_SIZE, Vaddr, paddr_to_vaddr,
         page_table::{PteScalar, PteTrait},
@@ -128,10 +131,6 @@ unsafe extern "Rust" {
 
     /// Continues at the function at `pc` with no return address.
     fn kern_miri_jump(pc: usize, regs: *const usize, nregs: usize) -> !;
-
-    /// Tells KMiri that the `size` bytes at `ptr` are one block of memory
-    /// from now on.
-    fn kern_miri_pool_born(ptr: *mut u8, size: usize, align: usize);
 
     /// Tells KMiri that the block of `size` bytes at `ptr` is gone. The
     /// threads whose stack is in the block end, and what their frames still

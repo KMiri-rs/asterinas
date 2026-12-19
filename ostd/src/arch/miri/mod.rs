@@ -190,9 +190,15 @@ unsafe extern "Rust" {
 
     fn miri_write_to_stdout(bytes: &[u8]);
 
-    pub(crate) fn kern_miri_get_cpu_local_base() -> usize;
+    /// Reads a register of the current CPU that only special instructions
+    /// reach, from the register file that KMiri keeps for each CPU: register
+    /// `index` of kind `kind` (0: the model-specific registers). A register
+    /// holds what was last written to it, and 0 or its reset value before.
+    pub(crate) fn kern_miri_cpu_reg_read(kind: u32, index: u32) -> u64;
 
-    pub(crate) fn kern_miri_set_cpu_local_base(base_vaddr: usize);
+    /// Writes `value` to that register. The register file stores it; writing
+    /// it has no other effect.
+    pub(crate) fn kern_miri_cpu_reg_write(kind: u32, index: u32, value: u64);
 
     /// Reads `size` (1, 2 or 4) bytes from the x86 I/O port `port` on
     /// KMiri's port bus.

@@ -74,13 +74,14 @@ impl<C: PageTableConfig> PageTableNode<C> {
             .alloc_frame_with(meta)
             .expect("Failed to allocate a page table node");
 
+        // SAFETY: The frame was just allocated and zeroed. On KMiri it is one
+        // block of Rust memory from here on.
         #[cfg(miri)]
         unsafe {
-            crate::arch::kern_miri_retype_pages(
-                page.paddr(),
-                1,
-                crate::arch::PageType::PageTable,
-                C::PTE_SIZE,
+            crate::arch::kern_miri_pool_born(
+                paddr_to_vaddr(page.paddr()) as *mut u8,
+                crate::mm::PAGE_SIZE,
+                crate::mm::PAGE_SIZE,
             );
         }
 

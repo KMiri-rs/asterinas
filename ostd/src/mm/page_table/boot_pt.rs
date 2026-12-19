@@ -304,11 +304,12 @@ impl<E: PteTrait, C: PagingConstsTrait> BootPageTable<E, C> {
             crate::arch::mm::write_bytes(vaddr, 0, PAGE_SIZE);
         }
 
-        // SAFETY: kmiri allocates and retypes the page.
+        // SAFETY: The frame was just allocated and zeroed. On KMiri it is one
+        // block of Rust memory from here on, so that PTE accesses to it are
+        // Rust accesses.
         #[cfg(miri)]
         unsafe {
-            use crate::arch::{PageType, kern_miri_retype_pages};
-            kern_miri_retype_pages(frame_paddr, 1, PageType::PageTable, C::PTE_SIZE);
+            crate::arch::kern_miri_pool_born(vaddr, PAGE_SIZE, PAGE_SIZE);
         }
 
         (
@@ -323,14 +324,17 @@ impl<E: PteTrait, C: PagingConstsTrait> BootPageTable<E, C> {
     #[cfg(ktest)]
     pub(super) fn new(root_pt: Paddr) -> Self {
         // The caller hands over a fresh frame to serve as the root page table.
-        // Like the frames from `alloc_child`, it must be typed as a page table
-        // page so that KMiri accepts PTE accesses to it.
+        // Like the frames from `alloc_child`, it is one block of Rust memory to
+        // KMiri from here on, so that PTE accesses to it are Rust accesses.
         //
-        // SAFETY: `root_pt` is an allocated frame that is not retyped yet.
+        // SAFETY: `root_pt` is an allocated frame that is not a block yet.
         #[cfg(miri)]
         unsafe {
-            use crate::arch::{PageType, kern_miri_retype_pages};
-            kern_miri_retype_pages(root_pt, 1, PageType::PageTable, C::PTE_SIZE);
+            crate::arch::kern_miri_pool_born(
+                paddr_to_vaddr(root_pt) as *mut u8,
+                PAGE_SIZE,
+                PAGE_SIZE,
+            );
         }
         Self {
             root_pt,

@@ -140,16 +140,14 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
             .zeroed(false)
             .alloc_segment_with(total_chunk_size.div_ceil(PAGE_SIZE), |_| DynCpuLocalMeta)?;
 
-        // SAFETY: Mark the chunk pages as typed pages of `ITEM_SIZE` slots in
-        // miri, as is done for slab pages. They are freshly allocated and have
-        // not been retyped.
+        // SAFETY: The chunk pages are freshly allocated. On KMiri they are one
+        // block of Rust memory from here on.
         #[cfg(miri)]
         unsafe {
-            crate::arch::kern_miri_retype_pages(
-                segment.paddr(),
-                total_chunk_size.div_ceil(PAGE_SIZE),
-                crate::arch::PageType::Slab,
-                ITEM_SIZE,
+            crate::arch::kern_miri_pool_born(
+                paddr_to_vaddr(segment.paddr()) as *mut u8,
+                total_chunk_size.div_ceil(PAGE_SIZE) * PAGE_SIZE,
+                PAGE_SIZE,
             );
         }
 

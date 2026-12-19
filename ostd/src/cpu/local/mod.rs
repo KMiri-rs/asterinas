@@ -225,12 +225,11 @@ pub(crate) unsafe fn copy_bsp_for_ap(num_cpus: usize) {
         let addr =
             allocator::early_alloc(Layout::from_size_align(size, PAGE_SIZE).unwrap()).unwrap();
         let ptr = paddr_to_vaddr(addr) as *mut Paddr;
-        // SAFETY: The page was just allocated. KMiri keeps the table, which the
-        // slice below covers, in one object.
+        // SAFETY: The pages were just allocated. On KMiri they are one block of
+        // Rust memory from here on, which the slice below is in.
         #[cfg(miri)]
         unsafe {
-            assert_eq!(size, PAGE_SIZE);
-            crate::arch::kern_miri_retype_pages(addr, 1, crate::arch::PageType::Slab, PAGE_SIZE);
+            crate::arch::kern_miri_pool_born(ptr as *mut u8, size, PAGE_SIZE);
         }
 
         // SAFETY: The memory is properly allocated. We exclusively own it. So it's valid to write.

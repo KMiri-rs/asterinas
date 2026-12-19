@@ -148,21 +148,13 @@ unsafe extern "Rust" {
         align: usize,
     ) -> *mut u8;
 
-    /// Informs KernMiri to retype `page_count` pages at `paddr` to `page_type`.
-    /// Each slot in the page has both size and alignment being `slot_size`.
-    ///
-    /// After retyping, the page will become a typed page,
-    /// and the memory on the page will be converted into
-    /// a contiguous series of slots of the same size.
-    /// The kernel can only retype a page that has been allocated,
-    /// and the same page cannot be retyped twice, otherwise,
-    /// it will be considered UB.
-    pub(crate) fn kern_miri_retype_pages(
-        paddr: usize,
-        page_count: usize,
-        page_type: PageType,
-        slot_size: usize,
-    );
+    /// Informs KMiri that the `size` bytes at `ptr`, on page frames that the
+    /// kernel allocated, are one block of Rust memory from now on: an access
+    /// to it is checked as an access to one allocation. The block keeps the
+    /// bytes that the frames hold, and ends when its frames are deallocated
+    /// or when `kern_miri_pool_died` says so. A range that overlaps a live
+    /// block is reported as undefined behavior.
+    pub(crate) fn kern_miri_pool_born(ptr: *mut u8, size: usize, align: usize);
 
     /// Returns the number of CPUs of the machine.
     pub(crate) fn kern_miri_cpu_count() -> usize;
@@ -205,17 +197,6 @@ unsafe extern "Rust" {
     /// Writes the low `size` (1, 2 or 4) bytes of `value` to the x86 I/O port
     /// `port` on KMiri's port bus.
     pub(crate) fn kern_miri_port_write(port: u16, size: usize, value: u32);
-}
-
-/// The type of the typed page, used to inform miri which
-/// type of typed page the current page should be retyped into.
-#[repr(usize)]
-#[derive(Clone, Copy)]
-pub(crate) enum PageType {
-    Slab = 1,
-    PageTable = 2,
-    Stack = 3,
-    Interpreter = 4,
 }
 
 pub(crate) struct MiriStdout;

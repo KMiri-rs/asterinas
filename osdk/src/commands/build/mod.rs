@@ -18,8 +18,9 @@ use crate::{
     arch::Arch,
     base_crate::{BaseCrateType, new_base_crate},
     bundle::{
-        Bundle,
+        Bundle, QemuExit,
         bin::{AsterBin, AsterBinType, AsterElfMeta},
+        classify_qemu_exit_status,
         file::BundleFile,
     },
     cli::BuildArgs,
@@ -311,6 +312,14 @@ fn build_kernel_elf(
     info!("Building directory: {:?}", std::env::current_dir().unwrap());
 
     let status = command.status().unwrap();
+    if is_miri {
+        // The kernel powers the machine of KMiri off as it does QEMU.
+        match classify_qemu_exit_status(status) {
+            QemuExit::Success => return None,
+            QemuExit::Failed => process::exit(1),
+            QemuExit::Unknown => {}
+        }
+    }
     if !status.success() {
         error_msg!("Cargo build failed");
         process::exit(Errno::ExecuteCommand as _);

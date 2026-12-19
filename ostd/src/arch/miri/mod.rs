@@ -13,6 +13,9 @@ pub(crate) mod iommu;
 pub mod irq;
 pub mod kernel;
 pub mod mm;
+// The machine is powered off as QEMU is, through its isa-debug-exit device,
+// which KMiri models when the config has an `[isa_debug_exit]`.
+#[path = "../x86/power.rs"]
 pub mod power;
 pub mod qemu;
 // The serial port is x86's COM1, a 16550 at I/O port 0x3F8, which KMiri models
@@ -63,6 +66,7 @@ pub(crate) unsafe fn late_init_on_bsp() {
     unsafe { crate::io::init(io_mem_builder) };
 
     kernel::acpi::init();
+    power::init();
 }
 
 ///

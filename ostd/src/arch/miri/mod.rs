@@ -167,8 +167,6 @@ unsafe extern "Rust" {
     /// Zero `page_count` of pages out. The first page starts at `paddr`.
     pub(crate) fn kern_miri_zero(paddr: usize, page_count: usize);
 
-    pub(crate) fn kern_miri_copy(dst: *mut u8, src: *const u8, len: usize);
-
     /// Returns the number of CPUs of the machine.
     pub(crate) fn kern_miri_cpu_count() -> usize;
 
@@ -203,17 +201,6 @@ unsafe extern "Rust" {
     /// Writes the low `size` (1, 2 or 4) bytes of `value` to the x86 I/O port
     /// `port` on KMiri's port bus.
     pub(crate) fn kern_miri_port_write(port: u16, size: usize, value: u32);
-
-    /// Reads `size` (1, 2, 4 or 8) bytes of MMIO at `ptr`, zero-extended.
-    ///
-    /// RAM is read like any other memory. KernMiri models no device outside
-    /// RAM, so there the bus floats and the read returns all ones.
-    pub(crate) fn kern_miri_mmio_read(ptr: *const u8, size: usize) -> u64;
-
-    /// Writes the low `size` (1, 2, 4 or 8) bytes of `value` to MMIO at `ptr`.
-    ///
-    /// RAM is written like any other memory. Outside RAM the write is dropped.
-    pub(crate) fn kern_miri_mmio_write(ptr: *mut u8, size: usize, value: u64);
 }
 
 /// The type of the typed page, used to inform miri which

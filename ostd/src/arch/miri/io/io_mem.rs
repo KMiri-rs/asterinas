@@ -24,22 +24,20 @@ use crate::{arch::mm::__memcpy_fallible, mm::PodOnce};
 pub(crate) unsafe fn read_once<T: PodOnce>(ptr: *const T) -> T {
     debug_assert!(ptr.is_aligned());
     // Natively a `match size_of::<T>()` that emits a single 1/2/4/8-byte `mov`
-    // and reaches `unreachable_unchecked` for any other size. The load is
-    // answered by whatever is at that physical address: RAM, a device, or
-    // nothing (all ones). KMiri's MMIO bus does the same: RAM is one checked
-    // access of that size, and an address with no device floats.
+    // and reaches `unreachable_unchecked` for any other size. A volatile load
+    // of a `T` of such a size is one load of that size too. What is at that
+    // physical address answers it: RAM, a device of KMiri's machine, or
+    // nothing (the load then reads what KMiri's machine has for an address
+    // that nothing decodes).
     //
     // SAFETY: The caller guarantees `ptr` is valid for reads and `size_of::<T>()`
     // is 1, 2, 4, or 8.
-    let val = unsafe {
+    unsafe {
         match size_of::<T>() {
-            size @ (1 | 2 | 4 | 8) => crate::arch::kern_miri_mmio_read(ptr.cast(), size),
+            1 | 2 | 4 | 8 => core::ptr::read_volatile(ptr),
             _ => core::hint::unreachable_unchecked(),
         }
-    };
-    // SAFETY: `T: PodOnce` is a plain integer of 1, 2, 4, or 8 bytes, so any bit
-    // pattern is valid, and x86 is little-endian, so its bytes are the low ones.
-    unsafe { core::ptr::read((&raw const val).cast::<T>()) }
+    }
 }
 
 /// Writes to a pointer with a non-tearing memory store.
@@ -62,16 +60,16 @@ pub(crate) unsafe fn write_once<T: PodOnce>(ptr: *mut T, val: T) {
     // is 1, 2, 4, or 8.
     unsafe {
         match size_of::<T>() {
-            size @ (1 | 2 | 4 | 8) => crate::arch::kern_miri_mmio_write(ptr.cast(), size, raw),
+            1 | 2 | 4 | 8 => core::ptr::write_volatile(ptr, val),
             _ => core::hint::unreachable_unchecked(),
         }
     }
 }
 
-// Natively `rep movsb`: a byte-wise forward copy. KMiri's kernel copy checks
-// each side like the kernel's `memcpy` does (see `Memcpy<Infallible>`). It
-// copies like `memmove`, which differs from `rep movsb` only when the two
-// ranges overlap; one side is MMIO and the other is memory, so they never do.
+// Natively `rep movsb`: a byte-wise forward copy, i.e. `volatile_copy_memory`
+// on `u8`, which `Memcpy<Infallible>` uses too. That copies like `memmove`,
+// which differs from `rep movsb` only when the two ranges overlap; one side
+// is MMIO and the other is memory, so they never do.
 macro_rules! do_copy_mmio_impl {
     (dst: $dst:ident, src: $src:ident, count: $count:ident) => {{
         if $count == 0 {
@@ -79,7 +77,7 @@ macro_rules! do_copy_mmio_impl {
         }
 
         // SAFETY: The caller guarantees source and destination are valid for `count` bytes.
-        unsafe { crate::arch::kern_miri_copy($dst, $src, $count) };
+        unsafe { core::intrinsics::volatile_copy_memory($dst, $src, $count) };
     }};
 }
 

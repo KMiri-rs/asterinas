@@ -267,7 +267,8 @@ pub(crate) unsafe fn copy_bsp_for_ap(num_cpus: usize) {
         // them one by one rather than as one block of bytes.
         #[cfg(miri)]
         unsafe {
-            crate::arch::kern_miri_copy_cpu_local_section(ap_pages_ptr)
+            let section = ".cpu_local";
+            crate::arch::kern_miri_link_section_copy(section.as_ptr(), section.len(), ap_pages_ptr)
         };
 
         *res_addr_mut = ap_pages;

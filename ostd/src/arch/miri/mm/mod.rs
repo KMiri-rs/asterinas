@@ -355,36 +355,31 @@ unsafe impl PteTrait for PageTableEntry {
 // handler either maps the page and returns to the faulting instruction, which
 // runs again, or moves the trap frame's instruction pointer to the recovery
 // instruction. Here the access is a KMiri access that stops at the fault
-// (`kern_miri_*_fallible`), the fault is delivered by `raise_page_fault` as
-// the CPU would, and the routine goes on wherever the trap frame says.
+// (the primitives below, given a place to describe it), the fault is
+// delivered by `raise_page_fault` as the CPU would, and the routine goes on
+// wherever the trap frame says.
 
 unsafe extern "Rust" {
-    /// Copies like `kern_miri_copy` up to the first byte whose read or write
-    /// page-faults. Returns the number of bytes copied and describes the fault
-    /// in `fault` (see [`PageFault`]).
-    fn kern_miri_copy_fallible(
-        dst: *mut u8,
-        src: *const u8,
-        len: usize,
-        fault: *mut [usize; 2],
-    ) -> usize;
+    /// Copies `len` bytes from `src` to `dst` up to the first byte whose read
+    /// or write page-faults. Returns the number of bytes copied and describes
+    /// the fault in `fault` (see [`PageFault`]).
+    fn kern_miri_copy(dst: *mut u8, src: *const u8, len: usize, fault: *mut [usize; 2]) -> usize;
 
     /// Sets bytes to `value` up to the first byte whose write page-faults.
     /// Returns the number of bytes set and describes the fault in `fault`.
-    fn kern_miri_fill_fallible(dst: *mut u8, value: u8, len: usize, fault: *mut [usize; 2])
-    -> usize;
+    fn kern_miri_fill(dst: *mut u8, value: u8, len: usize, fault: *mut [usize; 2]) -> usize;
 
     /// Atomically loads the `u32` at `ptr`, as one step of the machine, unless
     /// the read page-faults (then the value is meaningless). Describes the fault
     /// in `fault`.
-    fn kern_miri_atomic_load_u32_fallible(ptr: *const u32, fault: *mut [usize; 2]) -> u32;
+    fn kern_miri_atomic_load_u32(ptr: *const u32, fault: *mut [usize; 2]) -> u32;
 
     /// Atomically compares the `u32` at `ptr` with `old_val` and, if they are
     /// equal, replaces it with `new_val`, as one step of the machine, unless the
     /// access page-faults; it writes, also when the values differ, as
     /// `lock cmpxchg` does. Returns the value read and describes the fault in
     /// `fault`.
-    fn kern_miri_atomic_cmpxchg_u32_fallible(
+    fn kern_miri_atomic_cmpxchg_u32(
         ptr: *mut u32,
         old_val: u32,
         new_val: u32,
@@ -392,7 +387,7 @@ unsafe extern "Rust" {
     ) -> u32;
 }
 
-/// A page fault as the `kern_miri_*_fallible` shims describe it: the faulting
+/// A page fault as the primitives above describe it: the faulting
 /// address, then flags that are 0 for no fault, else have bit 0 set, bit 1 if
 /// the page was present and bit 2 if the access wrote.
 struct PageFault([usize; 2]);
@@ -463,7 +458,7 @@ pub(crate) fn __memcpy_fallible(dst: *mut u8, src: *const u8, size: usize) -> us
         let mut fault = PageFault::none();
         // SAFETY: The caller guarantees that the ranges are valid for the copy,
         // as for the native version; a byte that is not mapped faults.
-        let done = unsafe { kern_miri_copy_fallible(dst, src, rcx, &mut fault.0) };
+        let done = unsafe { kern_miri_copy(dst, src, rcx, &mut fault.0) };
         (dst, src, rcx) = (dst.wrapping_add(done), src.wrapping_add(done), rcx - done);
         if fault.raise_at(label::MEMCPY_MOVE) == label::MEMCPY_EXIT {
             break;
@@ -482,7 +477,7 @@ pub(crate) fn __memset_fallible(dst: *mut u8, value: u8, size: usize) -> usize {
         let mut fault = PageFault::none();
         // SAFETY: The caller guarantees that the range is valid for writes, as for
         // the native version; a byte that is not mapped faults.
-        let done = unsafe { kern_miri_fill_fallible(dst, value, rcx, &mut fault.0) };
+        let done = unsafe { kern_miri_fill(dst, value, rcx, &mut fault.0) };
         (dst, rcx) = (dst.wrapping_add(done), rcx - done);
         if fault.raise_at(label::MEMSET_SET) == label::MEMSET_EXIT {
             break;
@@ -501,7 +496,7 @@ pub(crate) fn __atomic_load_fallible(ptr: *const u32) -> u64 {
         // .load: mov eax, [rdi]
         // SAFETY: The caller guarantees that `ptr` is valid for reads, as for the
         // native version; a page that is not mapped faults.
-        let value = unsafe { kern_miri_atomic_load_u32_fallible(ptr, &mut fault.0) };
+        let value = unsafe { kern_miri_atomic_load_u32(ptr, &mut fault.0) };
         match fault.raise_at(label::LOAD) {
             // .load_fault: mov rax, -1
             label::LOAD_FAULT => return !0,
@@ -521,8 +516,7 @@ pub(crate) fn __atomic_cmpxchg_fallible(ptr: *mut u32, old_val: u32, new_val: u3
         // .cmpxchg: lock; cmpxchg [rdi], edx
         // SAFETY: The caller guarantees that `ptr` is valid for reads and writes,
         // as for the native version; a page that is not mapped faults.
-        let value =
-            unsafe { kern_miri_atomic_cmpxchg_u32_fallible(ptr, old_val, new_val, &mut fault.0) };
+        let value = unsafe { kern_miri_atomic_cmpxchg_u32(ptr, old_val, new_val, &mut fault.0) };
         match fault.raise_at(label::CMPXCHG) {
             // .cmpxchg_fault: mov rax, -1
             label::CMPXCHG_FAULT => return !0,

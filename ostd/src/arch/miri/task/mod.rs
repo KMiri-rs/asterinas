@@ -90,9 +90,10 @@ impl Drop for TaskContext {
             return;
         }
         let stack_end = self.regs.rsp as usize + STACK_TOP_SLOTS;
+        let stack_start = stack_bottom(stack_end);
         // SAFETY: The stack became a block of KMiri when the context first
         // ran. Nothing runs on it: a task that is running is not dropped.
-        unsafe { kern_miri_pool_died(stack_bottom(stack_end) as *mut u8) };
+        unsafe { kern_miri_pool_died(stack_start as *mut u8, stack_end - stack_start) };
     }
 }
 
@@ -115,7 +116,7 @@ unsafe extern "Rust" {
     /// Creates a KMiri thread that runs `func(arg)` on the stack of
     /// `stack_size` bytes that ends at `stack_end`, and returns its ID. The
     /// thread does not run until it is switched to.
-    fn miri_create_new_thread(
+    fn kern_miri_context_create(
         func: fn(usize),
         arg: usize,
         stack_end: usize,
@@ -123,7 +124,7 @@ unsafe extern "Rust" {
     ) -> usize;
 
     /// Suspends the current KMiri thread and runs `thread` on this CPU.
-    fn miri_switch_to(thread: usize);
+    fn kern_miri_context_switch(thread: usize);
 
     /// Continues at the function at `pc` with no return address.
     fn kern_miri_jump(pc: usize, regs: *const usize, nregs: usize) -> !;
@@ -132,9 +133,10 @@ unsafe extern "Rust" {
     /// from now on.
     fn kern_miri_pool_born(ptr: *mut u8, size: usize, align: usize);
 
-    /// Tells KMiri that the block at `ptr` is gone. The threads whose stack
-    /// is in the block end, and what their frames still held is freed.
-    fn kern_miri_pool_died(ptr: *mut u8);
+    /// Tells KMiri that the block of `size` bytes at `ptr` is gone. The
+    /// threads whose stack is in the block end, and what their frames still
+    /// held is freed.
+    fn kern_miri_pool_died(ptr: *mut u8, size: usize);
 }
 
 /// `context_switch` of `switch.S`: saves the registers of the current context
@@ -174,7 +176,7 @@ pub(crate) unsafe fn first_context_switch(nxt: *const TaskContext) {
         // whole page frames, and nothing has been written to it.
         let thread = unsafe {
             kern_miri_pool_born(stack_start as *mut u8, stack_size, PAGE_SIZE);
-            miri_create_new_thread(start_context, rip, stack_end, stack_size)
+            kern_miri_context_create(start_context, rip, stack_end, stack_size)
         };
         // SAFETY: The caller has exclusive access to the context, which is in
         // a `SyncUnsafeCell`.
@@ -183,7 +185,7 @@ pub(crate) unsafe fn first_context_switch(nxt: *const TaskContext) {
     };
     CONTEXT_SWITCHES.store(CONTEXT_SWITCHES.load() + 1);
     // SAFETY: The thread is the one of the next context.
-    unsafe { miri_switch_to(thread) };
+    unsafe { kern_miri_context_switch(thread) };
 }
 
 /// What the thread of a context runs first: the `ret` to its `rip`.

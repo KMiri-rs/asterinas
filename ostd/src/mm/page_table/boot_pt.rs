@@ -79,14 +79,9 @@ pub(crate) unsafe fn dismiss() {
             boot_pt.root_pt,
             PagingConsts::NR_LEVELS,
             &mut |pte, pa, _, flags| {
-                // SAFETY: this callback is called only once even though the walk traverses all ptes.
-                #[cfg(miri)]
-                unsafe {
-                    crate::arch::mm::write_bytes(paddr_to_vaddr(pa) as *mut u8, 0, PAGE_SIZE);
-                }
                 if !flags.contains(PTE_POINTS_TO_FIRMWARE_PT) {
                     // SAFETY: The pointed frame is allocated and forgotten with `into_raw`.
-                    drop(unsafe { Frame::<EarlyAllocatedFrameMeta>::from_raw(pa) });
+                    drop(unsafe { Frame::<EarlyAllocatedFrameMeta>::from_raw(pa) })
                 }
                 // Firmware provided page tables may be a DAG instead of a tree.
                 // Clear it to avoid double-free when we meet it the second time.

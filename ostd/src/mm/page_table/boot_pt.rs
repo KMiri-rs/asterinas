@@ -291,21 +291,15 @@ impl<E: PteTrait, C: PagingConstsTrait> BootPageTable<E, C> {
 
         // Zero it out.
         let vaddr = paddr_to_vaddr(frame_paddr) as *mut u8;
-        // SAFETY: The allocated frame is valid to write.
-        unsafe {
-            #[cfg(not(miri))]
-            core::ptr::write_bytes(vaddr, 0, PAGE_SIZE);
-            #[cfg(miri)]
-            crate::arch::mm::write_bytes(vaddr, 0, PAGE_SIZE);
-        }
-
-        // SAFETY: The frame was just allocated and zeroed. On KMiri it is one
-        // block of Rust memory from here on, so that PTE accesses to it are
-        // Rust accesses.
+        // SAFETY: The frame was just allocated. On KMiri it is one block of
+        // Rust memory from here on, so that the write below and PTE accesses
+        // to it are Rust accesses.
         #[cfg(miri)]
         unsafe {
             crate::arch::kern_miri_pool_born(vaddr, PAGE_SIZE, PAGE_SIZE);
         }
+        // SAFETY: The allocated frame is valid to write.
+        unsafe { core::ptr::write_bytes(vaddr, 0, PAGE_SIZE) };
 
         (
             E::from_repr(

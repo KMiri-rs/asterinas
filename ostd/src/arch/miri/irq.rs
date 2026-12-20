@@ -4,14 +4,7 @@
 
 use alloc::{boxed::Box, fmt::Debug};
 
-use spin::once::Once;
-
-use crate::{
-    arch::trap::TrapFrame,
-    cpu::{CpuId, PinCurrentCpu},
-    irq::IrqLine,
-    smp,
-};
+use crate::arch::{cpu, kernel, trap::TrapFrame};
 
 // Set this module's log prefix for `ostd::log`.
 macro_rules! __log_prefix {
@@ -24,8 +17,13 @@ macro_rules! __log_prefix {
 // models and lists in its ACPI tables: I/O APICs, and no legacy PIC.
 #[path = "../x86/irq/chip/mod.rs"]
 pub(super) mod chip;
+// Inter-processor interrupts are x86's: a CPU sends one through the
+// interrupt command register of its local APIC.
+#[path = "../x86/irq/ipi.rs"]
+pub(super) mod ipi;
 
 pub use chip::{IRQ_CHIP, IrqChip, MappedIrqLine};
+pub(crate) use ipi::{HwCpuId, send_ipi};
 
 // Intel(R) 64 and IA-32 rchitectures Software Developer's Manual,
 // Volume 3A, Section 6.2 says "Vector numbers in the range 32 to 255
@@ -39,7 +37,6 @@ unsafe extern "Rust" {
     fn kern_miri_irq_disable();
     fn kern_miri_irq_enable();
     fn kern_miri_register_irq_entry(entry: extern "Rust" fn(u8));
-    fn kern_miri_send_ipi(cpu: usize, vector: u8);
     fn kern_miri_wait_for_interrupt(enable_irq: bool);
 }
 
@@ -107,12 +104,12 @@ impl HwIrqLine {
     }
 
     pub(crate) fn ack(&self) {
-        // debug_assert!(!crate::arch::cpu::context::CpuException::is_cpu_exception(
-        //     self.irq_num as usize
-        // ));
+        debug_assert!(!cpu::context::CpuException::is_cpu_exception(
+            self.irq_num as usize
+        ));
         // TODO: We're in the interrupt context, so `disable_preempt()` is not
         // really necessary here.
-        // kernel::apic::get_or_init(&crate::task::disable_preempt() as _).eoi();
+        kernel::apic::get_or_init(&crate::task::disable_preempt() as _).eoi();
     }
 }
 
@@ -135,37 +132,6 @@ impl IrqRemapping {
     /// not supported by the architecture.
     pub(crate) fn remapping_index(&self) -> Option<u16> {
         None
-    }
-}
-
-static IPI_IRQ: Once<IrqLine> = Once::new();
-
-/// Initializes global IPI state.
-pub(super) fn init_ipi() {
-    let mut irq = IrqLine::alloc().unwrap();
-    // SAFETY: This will be called upon an inter-processor interrupt.
-    irq.on_active(|f| unsafe { smp::do_inter_processor_call(f) });
-    IPI_IRQ.call_once(|| irq);
-}
-
-/// Sends a general inter-processor interrupt (IPI) to the specified CPU.
-pub(crate) fn send_ipi(cpu_id: HwCpuId, _guard: &dyn PinCurrentCpu) {
-    let irq_num = IPI_IRQ.get().unwrap().num();
-    // SAFETY: KMiri validates the target CPU and vector and delivers the IPI
-    // to the registered IRQ entry on that CPU.
-    unsafe { kern_miri_send_ipi(cpu_id.0 as usize, irq_num) };
-}
-
-/// Hardware-specific, architecture-dependent CPU ID.
-///
-/// This is the Local APIC ID in the x86_64 architecture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct HwCpuId(u32);
-
-impl HwCpuId {
-    pub(crate) fn read_current(guard: &dyn PinCurrentCpu) -> Self {
-        // SAFETY: Reading the ID of the current CPU has no side effect.
-        Self(unsafe { crate::arch::kern_miri_current_cpu() } as u32)
     }
 }
 

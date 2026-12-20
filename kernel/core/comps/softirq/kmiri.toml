@@ -54,3 +54,10 @@ iosize = 4
 
 [cpuid]
 hypervisor = true
+
+# The local APIC of each CPU.
+[lapic]
+
+# The PIT of a PC, against which the kernel calibrates the timer of the local
+# APIC.
+[pit]

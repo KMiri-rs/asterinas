@@ -156,10 +156,7 @@ unsafe extern "Rust" {
     /// block is reported as undefined behavior.
     pub(crate) fn kern_miri_pool_born(ptr: *mut u8, size: usize, align: usize);
 
-    /// Returns the number of CPUs of the machine.
-    pub(crate) fn kern_miri_cpu_count() -> usize;
-
-    /// Returns the hardware ID of the current CPU (`0..kern_miri_cpu_count()`).
+    /// Returns the hardware ID of the current CPU, its index among the CPUs of the machine.
     pub(crate) fn kern_miri_current_cpu() -> usize;
 
     /// Starts CPU `cpu`, which runs `func(arg)` on the stack that ends at

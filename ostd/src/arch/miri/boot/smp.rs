@@ -4,15 +4,73 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use acpi::madt::MadtEntry;
+
 use crate::{
-    arch::{kern_miri_cpu_count, kern_miri_start_cpu},
+    arch::{kern_miri_start_cpu, kernel::acpi::get_acpi_tables},
     boot::smp::{AP_BOOT_STACK_SIZE, PerApRawInfo},
     prelude::Paddr,
 };
 
+/// Counts the number of processors.
+///
+/// This is `count_processors` of `arch/x86/boot/smp.rs`: the usable local APICs
+/// that the MADT lists. KMiri's MADT has one for each CPU of the machine.
+///
+/// This function needs to be called after the OS initializes the ACPI table.
 pub(crate) fn count_processors() -> Option<u32> {
-    // SAFETY: Reading the number of CPUs of the machine has no side effect.
-    Some(unsafe { kern_miri_cpu_count() } as u32)
+    let acpi_tables = get_acpi_tables()?;
+    let madt_table = acpi_tables.find_table::<acpi::madt::Madt>().ok()?;
+
+    // According to ACPI spec [1], "If this bit [the Enabled bit] is set the processor is ready for
+    // use. If this bit is clear and the Online Capable bit is set, system hardware supports
+    // enabling this processor during OS runtime."
+    // [1]: https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/05_ACPI_Software_Programming_Model/ACPI_Software_Programming_Model.html#local-apic-flags
+    fn is_usable(flags: u32) -> bool {
+        const ENABLED: u32 = 0b01;
+        const ONLINE_CAPABLE: u32 = 0b10;
+
+        (flags & ENABLED) != 0 || (flags & ONLINE_CAPABLE) != 0
+    }
+
+    // According to ACPI spec [1], "Logical processors with APIC ID values less than 255 (whether
+    // in XAPIC or X2APIC mode) must use the Processor Local APIC structure to convey their APIC
+    // information to OSPM [..] Logical processors with APIC ID values 255 and greater must use the
+    // Processor Local x2APIC structure [..]"
+    // [1]: https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/05_ACPI_Software_Programming_Model/ACPI_Software_Programming_Model.html#processor-local-x2apic-structure
+    let is_dup_apic = |id: u32| -> bool {
+        // Check if the APIC entry also shows up as an x2APIC entry.
+        if madt_table.get().entries().any(|e| {
+            matches!(e, MadtEntry::LocalX2Apic(e)
+                if e.x2apic_id == id && is_usable(e.flags))
+        }) {
+            crate::warn!(
+                "Firmware bug: In MADT, APIC ID {} is also listed as an x2APIC ID",
+                id,
+            );
+            true
+        } else {
+            false
+        }
+    };
+
+    let local_apic_counts = madt_table
+        .get()
+        .entries()
+        .filter(|e| match e {
+            MadtEntry::LocalX2Apic(entry) => {
+                crate::debug!("Found a local x2APIC entry in MADT: {:?}", entry);
+                is_usable(entry.flags)
+            }
+            MadtEntry::LocalApic(entry) => {
+                crate::debug!("Found a local APIC entry in MADT: {:?}", entry);
+                is_usable(entry.flags) && !is_dup_apic(entry.apic_id as u32)
+            }
+            _ => false,
+        })
+        .count();
+
+    Some(local_apic_counts as u32)
 }
 
 /// The next CPU ID to hand out to an AP that starts, like the counter in

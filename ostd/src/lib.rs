@@ -4,7 +4,7 @@
 #![feature(alloc_error_handler)]
 #![feature(btree_cursors)]
 #![feature(core_intrinsics)]
-#![feature(format_args_nl)]
+#![cfg_attr(miri, feature(format_args_nl))]
 #![feature(linkage)]
 #![feature(min_specialization)]
 #![feature(negative_impls)]
@@ -15,7 +15,8 @@
 #![cfg_attr(target_arch = "aarch64", feature(iter_next_chunk))]
 #![expect(internal_features)]
 #![no_std]
-#![allow(missing_docs, unused, unsafe_op_in_unsafe_fn)]
+#![warn(missing_docs)]
+#![cfg_attr(miri, allow(missing_docs, unused, unsafe_op_in_unsafe_fn))]
 
 extern crate alloc;
 #[macro_use]

@@ -186,6 +186,17 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
         //    for `T` above.
         unsafe {
             let vaddr = self.start_vaddr() + index * ITEM_SIZE;
+            // On KMiri the item of every CPU is an object of its own until
+            // `try_dealloc`: an access to one item cannot reach the next one,
+            // and an access after the deallocation is a use after free.
+            #[cfg(miri)]
+            for cpu in all_cpus() {
+                crate::arch::kern_miri_object_born(
+                    (vaddr + cpu.as_usize() * CHUNK_SIZE) as *mut u8,
+                    ITEM_SIZE,
+                    ITEM_SIZE,
+                );
+            }
             Some(CpuLocal::__new_dynamic(vaddr as *mut T, init_values))
         }
     }
@@ -236,6 +247,12 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
             //    the `cpu_local`.
             unsafe {
                 core::ptr::drop_in_place(ptr);
+            }
+            // SAFETY: The item on `cpu` is the object announced in `alloc`,
+            // and nothing uses it from here on.
+            #[cfg(miri)]
+            unsafe {
+                crate::arch::kern_miri_object_died_layout(ptr.cast(), ITEM_SIZE, ITEM_SIZE);
             }
         }
         let _ = ManuallyDrop::new(cpu_local);

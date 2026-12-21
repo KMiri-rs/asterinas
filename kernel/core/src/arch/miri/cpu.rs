@@ -11,6 +11,7 @@ use ostd::{
 
 use crate::{
     cpu::LinuxAbi,
+    process::signal::c_types::ucontext_t,
     vm::{perms::VmPerms, vmar::PageFaultInfo},
 };
 
@@ -46,7 +47,13 @@ pub(crate) struct SigContext {
     args: [usize; 6],
     ret: [usize; 4],
     fpu_context_addr: Vaddr,
+    _reserved: usize,
 }
+
+// The stack pointer is 16-byte aligned when a signal handler starts and
+// `sys_rt_sigreturn` takes it as the address of the `ucontext_t`, which
+// therefore must not need padding after it.
+const _: () = assert!(size_of::<ucontext_t>() % 16 == 0);
 
 impl SigContext {
     pub(crate) fn copy_user_regs_to(&self, dst: &mut UserContext) {
@@ -76,7 +83,7 @@ impl SigContext {
             nr,
             args,
             ret,
-            fpu_context_addr: self.fpu_context_addr,
+            ..*self
         };
     }
 

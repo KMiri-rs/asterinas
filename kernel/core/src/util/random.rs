@@ -32,7 +32,7 @@ fn get_random_seed() -> <StdRng as SeedableRng>::Seed {
     //
     // For more details, see
     // <https://intel.github.io/ccc-linux-guest-hardening-docs/security-spec.html#randomness-inside-tdx-guest>.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     ostd::if_tdx_enabled!({
         panic!("hardware randomness is mandatory for TD guests");
     });

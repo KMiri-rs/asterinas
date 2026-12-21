@@ -3,7 +3,7 @@
 use alloc::borrow::Cow;
 use core::{num::NonZeroU64, sync::atomic::Ordering};
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use ostd::arch::cpu::context::{FsBase, GsBase};
 use ostd::{
     arch::cpu::context::UserContext, cpu::CpuId, mm::VmIo, sync::RwArc, task::Task,
@@ -418,16 +418,16 @@ fn clone_child_task(
             .switch_to_mnt_ns(child_ns_proxy.mnt_ns())?;
     }
 
-    #[cfg_attr(target_arch = "x86_64", expect(unused_mut))]
+    #[cfg_attr(all(target_arch = "x86_64", not(miri)), expect(unused_mut))]
     let mut child_user_ctx = Box::new(clone_user_ctx(
         parent_context,
         clone_args.stack,
         clone_args.stack_size,
     ));
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     let (child_fs_base, child_gs_base) = clone_tls_regs(thread_local, clone_flags, clone_args.tls);
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     clone_tls_pointer(child_user_ctx.as_mut(), clone_flags, clone_args.tls);
 
     // Inherit sigmask from current thread
@@ -458,7 +458,7 @@ fn clone_child_task(
         .user_ns(child_user_ns)
         .ns_proxy(child_ns_proxy)
         .default_timer_slack_ns(default_timer_slack_ns);
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             thread_builder = thread_builder.fs_base(child_fs_base).gs_base(child_gs_base);
         }
@@ -506,16 +506,16 @@ fn clone_child_process(
     let child_vmar = clone_vmar(thread_local.vmar().borrow().as_ref().unwrap(), clone_flags);
 
     // Clone the user context
-    #[cfg_attr(target_arch = "x86_64", expect(unused_mut))]
+    #[cfg_attr(all(target_arch = "x86_64", not(miri)), expect(unused_mut))]
     let mut child_user_ctx = Box::new(clone_user_ctx(
         parent_context,
         clone_args.stack,
         clone_args.stack_size,
     ));
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     let (child_fs_base, child_gs_base) = clone_tls_regs(thread_local, clone_flags, clone_args.tls);
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     clone_tls_pointer(child_user_ctx.as_mut(), clone_flags, clone_args.tls);
 
     // Clone the file table
@@ -594,7 +594,7 @@ fn clone_child_process(
             .ns_proxy(child_ns_proxy)
             .default_timer_slack_ns(default_timer_slack_ns)
         };
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             child_thread_builder = child_thread_builder
                 .fs_base(child_fs_base)
@@ -701,7 +701,7 @@ fn clone_user_ctx(
     child_context
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 fn clone_tls_regs(
     thread_local: &ThreadLocal,
     clone_flags: CloneFlags,
@@ -718,7 +718,7 @@ fn clone_tls_regs(
     (child_fs_base, child_gs_base)
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(all(target_arch = "x86_64", not(miri))))]
 fn clone_tls_pointer(child_context: &mut UserContext, clone_flags: CloneFlags, tls: u64) {
     if clone_flags.contains(CloneFlags::CLONE_SETTLS) {
         child_context.set_tls_pointer(tls as usize);

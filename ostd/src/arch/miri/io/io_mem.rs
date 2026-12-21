@@ -6,32 +6,16 @@ use crate::{arch::mm::__memcpy_fallible, mm::PodOnce};
 
 /// Reads from a pointer with a non-tearing memory load.
 ///
-/// This function is semantically equivalent to `core::ptr::read_volatile`
-/// but is manually implemented with a single memory load instruction.
+/// This function is semantically equivalent to `core::ptr::read_volatile`,
+/// which KMiri performs as a single load.
 ///
 /// # Safety
 ///
 /// Same as the safety requirement of `core::ptr::read_volatile`.
-///
-/// # Guarantee
-///
-/// The single-memory-load-instruction guarantee is particularly useful for
-/// Confidential VMs (CVMs) such as Intel TDX and AMD SEV,
-/// where memory loads may cause CPU exceptions (#VE and #VC, respectively)
-/// and the kernel has to handle such exceptions
-/// by decoding the faulting CPU instruction.
-/// As such, the kernel must be compiled to emit simple load/store CPU instructions.
 pub(crate) unsafe fn read_once<T: PodOnce>(ptr: *const T) -> T {
     debug_assert!(ptr.is_aligned());
-    // Natively a `match size_of::<T>()` that emits a single 1/2/4/8-byte `mov`
-    // and reaches `unreachable_unchecked` for any other size. A volatile load
-    // of a `T` of such a size is one load of that size too. What is at that
-    // physical address answers it: RAM, a device of KMiri's machine, or
-    // nothing (the load then reads what KMiri's machine has for an address
-    // that nothing decodes).
-    //
-    // SAFETY: The caller guarantees `ptr` is valid for reads and `size_of::<T>()`
-    // is 1, 2, 4, or 8.
+
+    // SAFETY: The caller upholds the safety requirements.
     unsafe {
         match size_of::<T>() {
             1 | 2 | 4 | 8 => core::ptr::read_volatile(ptr),
@@ -42,55 +26,22 @@ pub(crate) unsafe fn read_once<T: PodOnce>(ptr: *const T) -> T {
 
 /// Writes to a pointer with a non-tearing memory store.
 ///
+/// This function is semantically equivalent to `core::ptr::write_volatile`,
+/// which KMiri performs as a single store.
+///
 /// # Safety
 ///
 /// Same as the safety requirement of `core::ptr::write_volatile`.
-///
-/// # Guarantee
-///
-/// Refer to the "Guarantee" section of [`read_once`].
 pub(crate) unsafe fn write_once<T: PodOnce>(ptr: *mut T, val: T) {
     debug_assert!(ptr.is_aligned());
-    // Natively copies `val` into a `u64` temporary, then dispatches on
-    // `size_of::<T>()` to a single 1/2/4/8-byte `mov` or `unreachable_unchecked`.
-    let mut raw = 0u64;
-    // SAFETY: `T: PodOnce` is at most 8 bytes, so it fits in `raw`.
-    unsafe { core::ptr::write((&raw mut raw).cast::<T>(), val) };
-    // SAFETY: The caller guarantees `ptr` is valid for writes and `size_of::<T>()`
-    // is 1, 2, 4, or 8.
+
+    // SAFETY: The caller upholds the safety requirements.
     unsafe {
         match size_of::<T>() {
             1 | 2 | 4 | 8 => core::ptr::write_volatile(ptr, val),
             _ => core::hint::unreachable_unchecked(),
         }
     }
-}
-
-// Natively `rep movsb`: a byte-wise forward copy, i.e. `volatile_copy_memory`
-// on `u8`, which `Memcpy<Infallible>` uses too. That copies like `memmove`,
-// which differs from `rep movsb` only when the two ranges overlap; one side
-// is MMIO and the other is memory, so they never do.
-macro_rules! do_copy_mmio_impl {
-    (dst: $dst:ident, src: $src:ident, count: $count:ident) => {{
-        if $count == 0 {
-            return;
-        }
-
-        // SAFETY: The caller guarantees source and destination are valid for `count` bytes.
-        unsafe { core::intrinsics::volatile_copy_memory($dst, $src, $count) };
-    }};
-}
-
-// Natively `rep stosb`: a byte-wise fill, i.e. `volatile_set_memory` on `u8`.
-macro_rules! do_memset_mmio_impl {
-    (dst: $dst:ident, value: $value:ident, count: $count:ident) => {{
-        if $count == 0 {
-            return;
-        }
-
-        // SAFETY: The caller guarantees destination pointer is valid for `count` bytes.
-        unsafe { core::intrinsics::volatile_set_memory($dst, $value, $count) };
-    }};
 }
 
 /// Copies from MMIO to regular memory.
@@ -100,7 +51,8 @@ macro_rules! do_memset_mmio_impl {
 /// - `dst_ptr` must be valid for writes of `count` bytes.
 /// - `src_io_ptr` must be valid for MMIO reads of `count` bytes.
 pub(crate) unsafe fn copy_from_mmio(dst_ptr: *mut u8, src_io_ptr: *const u8, count: usize) {
-    do_copy_mmio_impl!(dst: dst_ptr, src: src_io_ptr, count: count);
+    // SAFETY: The safety is upheld by the caller.
+    unsafe { core::intrinsics::volatile_copy_memory(dst_ptr, src_io_ptr, count) };
 }
 
 /// Copies from regular memory to MMIO.
@@ -110,7 +62,8 @@ pub(crate) unsafe fn copy_from_mmio(dst_ptr: *mut u8, src_io_ptr: *const u8, cou
 /// - `src_ptr` must be valid for reads of `count` bytes.
 /// - `dst_io_ptr` must be valid for MMIO writes of `count` bytes.
 pub(crate) unsafe fn copy_to_mmio(src_ptr: *const u8, dst_io_ptr: *mut u8, count: usize) {
-    do_copy_mmio_impl!(dst: dst_io_ptr, src: src_ptr, count: count);
+    // SAFETY: The safety is upheld by the caller.
+    unsafe { core::intrinsics::volatile_copy_memory(dst_io_ptr, src_ptr, count) };
 }
 
 /// Copies from MMIO to fallible memory and returns bytes copied.
@@ -124,7 +77,7 @@ pub(crate) unsafe fn copy_from_mmio_fallible(
     src_io_ptr: *const u8,
     count: usize,
 ) -> usize {
-    // SAFETY: The caller guarantees the source and destination are valid.
+    // SAFETY: The safety is upheld by the caller.
     let failed_bytes = unsafe { __memcpy_fallible(dst_ptr, src_io_ptr, count) };
     count - failed_bytes
 }
@@ -140,7 +93,7 @@ pub(crate) unsafe fn copy_to_mmio_fallible(
     dst_io_ptr: *mut u8,
     count: usize,
 ) -> usize {
-    // SAFETY: The caller guarantees the source and destination are valid.
+    // SAFETY: The safety is upheld by the caller.
     let failed_bytes = unsafe { __memcpy_fallible(dst_io_ptr, src_ptr, count) };
     count - failed_bytes
 }
@@ -151,5 +104,6 @@ pub(crate) unsafe fn copy_to_mmio_fallible(
 ///
 /// - `dst_io_ptr` must be valid for MMIO writes of `count` bytes.
 pub(crate) unsafe fn memset_mmio(dst_io_ptr: *mut u8, value: u8, count: usize) {
-    do_memset_mmio_impl!(dst: dst_io_ptr, value: value, count: count);
+    // SAFETY: The safety is upheld by the caller.
+    unsafe { core::intrinsics::volatile_set_memory(dst_io_ptr, value, count) };
 }

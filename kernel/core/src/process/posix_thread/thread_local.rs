@@ -2,7 +2,7 @@
 
 use core::cell::{Cell, Ref, RefCell, RefMut};
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use ostd::arch::cpu::context::{FsBase, GsBase};
 use ostd::{
     arch::cpu::context::FpuContext, irq::DisabledLocalIrqGuard, sync::RwArc, task::CurrentTask,
@@ -259,9 +259,9 @@ impl ThreadLocal {
 /// allows for better performance.
 pub(crate) struct SuppUserContext {
     fpu: CpuSync<FpuContext>,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     fs_base: CpuSync<FsBase>,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     gs_base: CpuSync<GsBase>,
 }
 
@@ -269,9 +269,9 @@ impl SuppUserContext {
     pub(crate) fn new() -> Self {
         Self {
             fpu: CpuSync::new(FpuContext::new()),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
             fs_base: CpuSync::new(FsBase::default()),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
             gs_base: CpuSync::new(GsBase::default()),
         }
     }
@@ -281,13 +281,13 @@ impl SuppUserContext {
         self
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn with_fs_base(mut self, fs_base: FsBase) -> Self {
         self.fs_base = CpuSync::new(fs_base);
         self
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn with_gs_base(mut self, gs_base: GsBase) -> Self {
         self.gs_base = CpuSync::new(gs_base);
         self
@@ -297,19 +297,19 @@ impl SuppUserContext {
         &self.fpu
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn fs_base(&self) -> &CpuSync<FsBase> {
         &self.fs_base
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn gs_base(&self) -> &CpuSync<GsBase> {
         &self.gs_base
     }
 
     pub(crate) fn before_schedule(&self, guard: &DisabledLocalIrqGuard) {
         self.fpu.before_schedule(guard);
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             self.fs_base.before_schedule(guard);
             self.gs_base.before_schedule(guard);
@@ -318,7 +318,7 @@ impl SuppUserContext {
 
     pub(crate) fn before_user_exec(&self, guard: &DisabledLocalIrqGuard) {
         self.fpu.before_user_exec(guard);
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             self.fs_base.before_user_exec(guard);
             self.gs_base.before_user_exec(guard);

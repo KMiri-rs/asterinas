@@ -2,6 +2,9 @@
 
 //! Alignment-aware utilities for MMIO copy and fill operations.
 
+// The KMiri port copies with a loop of its own.
+#![cfg_attr(miri, expect(unused))]
+
 use crate::{
     arch::io::io_mem::{read_once, write_once},
     mm::PodOnce,

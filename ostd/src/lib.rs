@@ -4,19 +4,20 @@
 #![feature(alloc_error_handler)]
 #![feature(btree_cursors)]
 #![feature(core_intrinsics)]
-#![cfg_attr(miri, feature(format_args_nl))]
 #![feature(linkage)]
 #![feature(min_specialization)]
 #![feature(negative_impls)]
 #![feature(ptr_metadata)]
 #![feature(sync_unsafe_cell)]
 #![cfg_attr(target_arch = "riscv64", feature(riscv_ext_intrinsics))]
-#![cfg_attr(target_arch = "x86_64", feature(iter_advance_by, macro_metavar_expr))]
+#![cfg_attr(
+    all(target_arch = "x86_64", not(miri)),
+    feature(iter_advance_by, macro_metavar_expr)
+)]
 #![cfg_attr(target_arch = "aarch64", feature(iter_next_chunk))]
 #![expect(internal_features)]
 #![no_std]
 #![warn(missing_docs)]
-#![cfg_attr(miri, allow(missing_docs, unused, unsafe_op_in_unsafe_fn))]
 
 extern crate alloc;
 #[macro_use]
@@ -70,7 +71,7 @@ pub mod timer;
 pub mod user;
 pub mod util;
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 pub mod vm;
 
 #[cfg(feature = "coverage")]
@@ -106,13 +107,13 @@ unsafe fn init() {
 
     let early_cmdline = boot::parse_early_cmdline();
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     arch::if_tdx_enabled!({
     } else {
         // SAFETY: This function is called only once on the BSP.
         unsafe { arch::serial::init(&early_cmdline) };
     });
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     arch::serial::init(&early_cmdline);
 
     log::init(&early_cmdline);
@@ -142,7 +143,7 @@ unsafe fn init() {
     // SAFETY: This function is called only once on the BSP.
     unsafe { arch::late_init_on_bsp() };
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     arch::if_tdx_enabled!({
         // SAFETY: This function is called only once on the BSP.
         unsafe { arch::serial::init(&early_cmdline) };

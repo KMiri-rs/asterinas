@@ -3,7 +3,7 @@
 //! Handle keyboard input.
 #![no_std]
 #![deny(unsafe_code)]
-#![cfg(target_arch = "x86_64")]
+#![cfg(all(target_arch = "x86_64", not(miri)))]
 
 extern crate alloc;
 

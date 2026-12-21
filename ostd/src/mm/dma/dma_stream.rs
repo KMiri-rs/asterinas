@@ -155,6 +155,7 @@ impl<D: DmaDirection> DmaStream<D> {
         #[cfg(miri)]
         crate::arch::mm::dma_handed_over(
             &paddr_range,
+            map_daddr,
             D::CAN_WRITE_TO_DEVICE,
             D::CAN_READ_FROM_DEVICE,
         );
@@ -198,6 +199,7 @@ impl<D: DmaDirection> DmaStream<D> {
         #[cfg(miri)]
         crate::arch::mm::dma_handed_over(
             &paddr_range,
+            map_daddr,
             D::CAN_WRITE_TO_DEVICE,
             D::CAN_READ_FROM_DEVICE,
         );
@@ -381,7 +383,7 @@ impl<D: DmaDirection> Split for DmaStream<D> {
 impl<D: DmaDirection> Drop for DmaStream<D> {
     fn drop(&mut self) {
         #[cfg(miri)]
-        crate::arch::mm::dma_taken_back(&self.paddr_range());
+        crate::arch::mm::dma_taken_back(&self.paddr_range(), self.map_daddr);
         // SAFETY: The physical address range was prepared in `map`.
         unsafe { unprepare_dma(&self.paddr_range(), self.map_daddr) };
     }

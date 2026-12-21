@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use ostd::{arch::cpu::context::UserContext, sync::Waiter};
 
 use super::{AsPosixThread, PosixThread};
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::arch::ptrace as arch_ptrace;
 use crate::{
     prelude::*,
@@ -149,7 +149,7 @@ impl PosixThread {
     /// # Errors
     ///
     /// Returns `ESRCH` if this thread is not ptrace-stopped.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn ptrace_get_regs(&self) -> Result<arch_ptrace::CUserRegsStruct> {
         let status = self.get_tracee_status()?;
         status.get_regs()
@@ -160,7 +160,7 @@ impl PosixThread {
     /// # Errors
     ///
     /// Returns `ESRCH` if this thread is not ptrace-stopped.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn ptrace_set_regs(&self, regs: arch_ptrace::CUserRegsStruct) -> Result<()> {
         let status = self.get_tracee_status()?;
         status.set_regs(regs)
@@ -171,7 +171,7 @@ impl PosixThread {
     /// # Errors
     ///
     /// Returns `ESRCH` if this thread is not ptrace-stopped.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn ptrace_peek_user(&self, offset: usize) -> Result<usize> {
         let status = self.get_tracee_status()?;
         status.peek_user(offset)
@@ -182,7 +182,7 @@ impl PosixThread {
     /// # Errors
     ///
     /// Returns `ESRCH` if this thread is not ptrace-stopped.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn ptrace_poke_user(&self, offset: usize, value: usize) -> Result<()> {
         let status = self.get_tracee_status()?;
         status.poke_user(offset, value)
@@ -373,7 +373,7 @@ impl TraceeStatus {
         let mut state = self.state.lock();
 
         state.tracer = Weak::new();
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             if let Some(arch_state) = state.arch_state.as_mut() {
                 arch_state.disable_single_step();
@@ -390,7 +390,7 @@ impl TraceeStatus {
         ctx: &Context,
         user_ctx: &mut UserContext,
     ) -> PtraceStopResult {
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "x86_64", not(miri))))]
         let _ = user_ctx;
 
         // Hold the lock first to avoid race conditions.
@@ -476,14 +476,14 @@ impl TraceeStatus {
         ctx: &Context,
         user_ctx: &mut UserContext,
     ) -> PtraceStopResult {
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(target_arch = "x86_64", not(miri))))]
         let _ = user_ctx;
 
         debug_assert!(!self.is_ptrace_stopped());
 
         state.signal.stop(signal, wait_status);
         state.event = event;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             state.arch_state = Some(arch_ptrace::PtraceState::new(
                 user_ctx,
@@ -514,7 +514,7 @@ impl TraceeStatus {
             let mut state = self.state.lock();
             state.signal.clear();
             state.event = None;
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
             {
                 state.arch_state = None;
             }
@@ -527,7 +527,7 @@ impl TraceeStatus {
         let signal = state.signal.clear();
         state.event = None;
 
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             let arch_state = state.arch_state.take().unwrap();
             ctx.thread_local
@@ -593,7 +593,7 @@ impl TraceeStatus {
             state.signal.clear();
         }
 
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             let arch_state = state.arch_state.as_mut().unwrap();
             if matches!(request, PtraceContRequest::SingleStep(_)) {
@@ -610,7 +610,7 @@ impl TraceeStatus {
         Ok(())
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     fn get_regs(&self) -> Result<arch_ptrace::CUserRegsStruct> {
         // Hold the lock first to avoid race conditions.
         let state = self.state.lock();
@@ -619,7 +619,7 @@ impl TraceeStatus {
         Ok(state.arch_state.as_ref().unwrap().get_user_regs())
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     fn set_regs(&self, regs: arch_ptrace::CUserRegsStruct) -> Result<()> {
         // Hold the lock first to avoid race conditions.
         let mut state = self.state.lock();
@@ -628,7 +628,7 @@ impl TraceeStatus {
         state.arch_state.as_mut().unwrap().set_user_regs(regs)
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     fn peek_user(&self, offset: usize) -> Result<usize> {
         // Hold the lock first to avoid race conditions.
         let state = self.state.lock();
@@ -636,7 +636,7 @@ impl TraceeStatus {
         state.arch_state.as_ref().unwrap().peek_user(offset)
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     fn poke_user(&self, offset: usize, value: usize) -> Result<()> {
         // Hold the lock first to avoid race conditions.
         let mut state = self.state.lock();
@@ -719,7 +719,7 @@ struct TraceeState {
     /// Whether the tracee should stop at the next syscall enter or exit.
     is_tracing_syscall: bool,
     /// Architecture-specific register state captured at the current ptrace-stop.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     arch_state: Option<arch_ptrace::PtraceState>,
 }
 
@@ -731,7 +731,7 @@ impl TraceeState {
             event: None,
             options: PtraceOptions::empty(),
             is_tracing_syscall: false,
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
             arch_state: None,
         }
     }

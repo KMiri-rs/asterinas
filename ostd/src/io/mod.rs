@@ -10,11 +10,11 @@
 pub(crate) mod io_mem;
 
 pub use self::io_mem::IoMem;
-#[cfg_attr(target_arch = "loongarch64", expect(unused_imports))]
+#[cfg_attr(any(miri, target_arch = "loongarch64"), expect(unused_imports))]
 pub(crate) use self::io_mem::{IoMemAllocatorBuilder, Sensitive};
 
 cfg_select! {
-    target_arch = "x86_64" => {
+    all(target_arch = "x86_64", not(miri)) => {
         mod io_port;
 
         pub use self::io_port::IoPort;
@@ -42,7 +42,7 @@ pub(crate) unsafe fn init(io_mem_builder: IoMemAllocatorBuilder) {
     unsafe { io_mem::init(io_mem_builder) };
 
     // SAFETY: The safety is upheld by the caller.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     unsafe {
         io_port::init()
     };

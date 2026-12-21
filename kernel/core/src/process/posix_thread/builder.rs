@@ -2,7 +2,7 @@
 
 use core::sync::atomic::{AtomicU32, AtomicU64};
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use ostd::arch::cpu::context::{FsBase, GsBase};
 use ostd::{
     arch::cpu::context::{FpuContext, UserContext},
@@ -117,7 +117,7 @@ impl PosixThreadBuilder {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn fs_base(self, fs_base: FsBase) -> Self {
         Self {
             supp_user_context: self.supp_user_context.with_fs_base(fs_base),
@@ -125,7 +125,7 @@ impl PosixThreadBuilder {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) fn gs_base(self, gs_base: GsBase) -> Self {
         Self {
             supp_user_context: self.supp_user_context.with_gs_base(gs_base),

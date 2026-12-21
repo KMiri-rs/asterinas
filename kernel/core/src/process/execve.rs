@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use aster_rights::ReadWriteOp;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use ostd::arch::cpu::context::{FsBase, GsBase};
 use ostd::{
     arch::cpu::context::{FpuContext, UserContext},
@@ -326,7 +326,7 @@ fn set_cpu_context(
     supp.fpu().set(FpuContext::new());
 
     // Clear the TLS pointer.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     {
         supp.fs_base().set(FsBase::default());
         supp.gs_base().set(GsBase::default());

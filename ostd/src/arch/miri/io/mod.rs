@@ -11,8 +11,9 @@ pub(crate) mod io_mem;
 /// Initializes the allocatable MMIO area based on the memory map of the
 /// machine.
 ///
-/// Here we consider all the holes (filtering usable RAM) in the physical
-/// address space as MMIO regions.
+/// Here we consider all the holes in the physical address space as MMIO
+/// regions. Reserved regions are not holes: they are RAM, such as the stack
+/// that the BSP boots on.
 ///
 /// # Safety
 ///
@@ -22,16 +23,14 @@ pub(crate) mod io_mem;
 ///    the bootstrapping processor.
 pub(super) unsafe fn construct_io_mem_allocator_builder() -> IoMemAllocatorBuilder {
     let regions = &crate::boot::EARLY_INFO.get().unwrap().memory_regions;
-    let reserved_filter = regions.iter().filter(|r| {
-        r.typ() != MemoryRegionType::Unknown
-            && r.typ() != MemoryRegionType::Reserved
-            && r.typ() != MemoryRegionType::Framebuffer
-    });
+    let ram_regions = regions
+        .iter()
+        .filter(|r| r.typ() != MemoryRegionType::Unknown);
 
     let mut ranges = Vec::new();
 
     let mut current_address = 0;
-    for region in reserved_filter {
+    for region in ram_regions {
         if current_address < region.base() {
             ranges.push(current_address..region.base());
         }

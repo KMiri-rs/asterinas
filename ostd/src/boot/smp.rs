@@ -9,8 +9,9 @@ use spin::Once;
 use crate::{
     arch::irq::HwCpuId,
     mm::{
-        frame::{meta::KernelMeta, Segment},
-        paddr_to_vaddr, FrameAllocOptions, HasPaddrRange, PAGE_SIZE,
+        FrameAllocOptions, HasPaddrRange, PAGE_SIZE,
+        frame::{Segment, meta::KernelMeta},
+        paddr_to_vaddr,
     },
     sync::SpinLock,
     task::Task,
@@ -105,8 +106,9 @@ pub(crate) unsafe fn boot_all_aps() {
 
     let info_ptr = AP_BOOT_INFO.get().unwrap().per_ap_raw_info.as_ptr();
     let pt_ptr = crate::mm::page_table::boot_pt::with_borrow(|pt| pt.root_address()).unwrap();
-
-    unsafe { crate::arch::boot::smp::bringup_all_aps(info_ptr, pt_ptr, num_cpus as _) };
+    // SAFETY: It's the right time to boot APs (guaranteed by the caller) and
+    // the arguments are valid to boot APs (generated above).
+    unsafe { crate::arch::boot::smp::bringup_all_aps(info_ptr, pt_ptr, num_cpus as u32) };
 
     wait_for_all_aps_started(num_cpus);
 

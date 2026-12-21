@@ -311,9 +311,7 @@ fn build_kernel_elf(
     info!("Building directory: {:?}", std::env::current_dir().unwrap());
 
     let status = command.status().unwrap();
-    if is_miri
-        && let Some(code @ 1..) = status.code()
-    {
+    if is_miri && let Some(code @ 1..) = status.code() {
         // KMiri exits with the code that the kernel gives when it powers the
         // machine off, or with 1 or 101 for its own failures.
         process::exit(code);

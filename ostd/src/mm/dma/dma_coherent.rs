@@ -84,7 +84,7 @@ impl DmaCoherent {
         // SAFETY: The physical address range is untyped DMA memory before `drop`.
         let map_daddr = unsafe { prepare_dma(&paddr_range) };
         #[cfg(miri)]
-        crate::arch::mm::dma_handed_over(&paddr_range, true, true);
+        crate::arch::mm::dma_handed_over(&paddr_range, map_daddr, true, true);
 
         Ok(Self {
             inner,
@@ -141,7 +141,7 @@ impl Split for DmaCoherent {
 impl Drop for DmaCoherent {
     fn drop(&mut self) {
         #[cfg(miri)]
-        crate::arch::mm::dma_taken_back(&self.paddr_range());
+        crate::arch::mm::dma_taken_back(&self.paddr_range(), self.map_daddr);
         // SAFETY: The physical address range was prepared in `alloc`.
         unsafe { unprepare_dma(&self.paddr_range(), self.map_daddr) };
     }

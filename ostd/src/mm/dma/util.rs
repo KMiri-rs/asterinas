@@ -15,7 +15,10 @@ use crate::{
     },
     task::disable_preempt,
 };
-#[cfg(any(debug_assertions, all(target_arch = "x86_64", feature = "cvm_guest")))]
+#[cfg(any(
+    debug_assertions,
+    all(target_arch = "x86_64", not(miri), feature = "cvm_guest")
+))]
 use crate::{
     sync::{LocalIrqDisabled, SpinLock},
     util::range_counter::RangeCounter,
@@ -74,16 +77,19 @@ mod allocator {
 /// [module-level docs](crate::mm::dma).
 ///
 /// [`PreemptDisabled`]: crate::sync::PreemptDisabled
-#[cfg(any(debug_assertions, all(target_arch = "x86_64", feature = "cvm_guest")))]
+#[cfg(any(
+    debug_assertions,
+    all(target_arch = "x86_64", not(miri), feature = "cvm_guest")
+))]
 static PADDR_REF_CNTS: SpinLock<RangeCounter, LocalIrqDisabled> =
     SpinLock::new(RangeCounter::new());
 
 pub(super) fn cvm_need_private_protection() -> bool {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     {
         crate::arch::if_tdx_enabled!({ true } else { false })
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     {
         false
     }
@@ -110,9 +116,9 @@ pub(super) fn alloc_kva(
             .alloc_segment_with(nframes, |_| DmaBufferMeta)?,
     );
 
-    #[cfg_attr(not(target_arch = "x86_64"), expect(unused_labels))]
+    #[cfg_attr(not(all(target_arch = "x86_64", not(miri))), expect(unused_labels))]
     let priv_flags = 'priv_flags: {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         crate::if_tdx_enabled!({ break 'priv_flags PrivilegedPageFlags::SHARED });
 
         PrivilegedPageFlags::empty()
@@ -157,7 +163,10 @@ pub(super) fn alloc_kva(
 /// outlives the following [`unprepare_dma()`] call.
 pub(super) unsafe fn prepare_dma(pa_range: &Range<Paddr>) -> Option<Daddr> {
     // SAFETY: The safety condition is upheld by the caller.
-    #[cfg(any(debug_assertions, all(target_arch = "x86_64", feature = "cvm_guest")))]
+    #[cfg(any(
+        debug_assertions,
+        all(target_arch = "x86_64", not(miri), feature = "cvm_guest")
+    ))]
     unsafe {
         alloc_unprotect_physical_range(pa_range);
     }
@@ -176,7 +185,10 @@ pub(super) unsafe fn unprepare_dma(pa_range: &Range<Paddr>, daddr: Option<Daddr>
     unmap_dma_remap(daddr.map(|daddr| daddr..daddr + pa_range.len()));
 
     // SAFETY: The safety condition is upheld by the caller.
-    #[cfg(any(debug_assertions, all(target_arch = "x86_64", feature = "cvm_guest")))]
+    #[cfg(any(
+        debug_assertions,
+        all(target_arch = "x86_64", not(miri), feature = "cvm_guest")
+    ))]
     unsafe {
         dealloc_protect_physical_range(pa_range);
     }
@@ -188,7 +200,10 @@ pub(super) unsafe fn unprepare_dma(pa_range: &Range<Paddr>, daddr: Option<Daddr>
 ///
 /// The provided physical address range must be untyped DMA memory that
 /// outlives the following [`dealloc_protect_physical_range()`] call.
-#[cfg(any(debug_assertions, all(target_arch = "x86_64", feature = "cvm_guest")))]
+#[cfg(any(
+    debug_assertions,
+    all(target_arch = "x86_64", not(miri), feature = "cvm_guest")
+))]
 unsafe fn alloc_unprotect_physical_range(pa_range: &Range<Paddr>) {
     use alloc::{vec, vec::Vec};
 
@@ -198,7 +213,7 @@ unsafe fn alloc_unprotect_physical_range(pa_range: &Range<Paddr>) {
 
     let mut refcnts = PADDR_REF_CNTS.lock();
     let ranges = refcnts.add(&pfn_range);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     crate::arch::if_tdx_enabled!({
         for partial in ranges {
             debug_assert_eq!(partial, pfn_range.clone());
@@ -217,7 +232,7 @@ unsafe fn alloc_unprotect_physical_range(pa_range: &Range<Paddr>) {
     } else {
         debug_assert_eq!(ranges.collect::<Vec<_>>(), vec![pfn_range.clone()]);
     });
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     debug_assert_eq!(ranges.collect::<Vec<_>>(), vec![pfn_range.clone()]);
 }
 
@@ -227,7 +242,10 @@ unsafe fn alloc_unprotect_physical_range(pa_range: &Range<Paddr>) {
 ///
 /// The provided physical address range must be untyped DMA memory that was
 /// previously marked by an [`alloc_unprotect_physical_range()`] call.
-#[cfg(any(debug_assertions, all(target_arch = "x86_64", feature = "cvm_guest")))]
+#[cfg(any(
+    debug_assertions,
+    all(target_arch = "x86_64", not(miri), feature = "cvm_guest")
+))]
 unsafe fn dealloc_protect_physical_range(pa_range: &Range<Paddr>) {
     debug_assert!(pa_range.start.is_multiple_of(PAGE_SIZE));
     debug_assert!(pa_range.end.is_multiple_of(PAGE_SIZE));
@@ -235,7 +253,7 @@ unsafe fn dealloc_protect_physical_range(pa_range: &Range<Paddr>) {
 
     let mut refcnts = PADDR_REF_CNTS.lock();
     let _removed_frames = refcnts.remove(&pfn_range);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     crate::arch::if_tdx_enabled!({
         for removed in _removed_frames {
             // SAFETY:
@@ -252,7 +270,11 @@ unsafe fn dealloc_protect_physical_range(pa_range: &Range<Paddr>) {
     });
 }
 
-#[cfg(all(target_arch = "x86_64", any(debug_assertions, feature = "cvm_guest")))]
+#[cfg(all(
+    target_arch = "x86_64",
+    not(miri),
+    any(debug_assertions, feature = "cvm_guest")
+))]
 fn panic_page_convert_error(
     action: &str,
     gpa: Paddr,

@@ -17,7 +17,7 @@ use crate::{
 /// The requests that can continue a stopped tracee.
 pub(crate) enum PtraceContRequest {
     Continue(Option<SigNum>),
-    #[cfg_attr(not(target_arch = "x86_64"), expect(dead_code))]
+    #[cfg_attr(not(all(target_arch = "x86_64", not(miri))), expect(dead_code))]
     SingleStep(Option<SigNum>),
     Syscall(Option<SigNum>),
 }

@@ -27,6 +27,7 @@ mod accept;
 mod access;
 mod alarm;
 #[cfg(target_arch = "x86_64")]
+#[cfg_attr(miri, path = "../arch/miri/arch_prctl.rs")]
 mod arch_prctl;
 mod bind;
 mod brk;

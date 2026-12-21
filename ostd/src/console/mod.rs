@@ -14,7 +14,7 @@ pub fn early_print(args: Arguments) {
         return;
     };
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     crate::arch::if_tdx_enabled!({
         // Hold the lock to prevent the logs from interleaving.
         let _guard = serial.lock();
@@ -22,7 +22,7 @@ pub fn early_print(args: Arguments) {
     } else {
         serial.lock().write_fmt(args).unwrap();
     });
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     serial.lock().write_fmt(args).unwrap();
 }
 

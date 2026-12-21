@@ -70,7 +70,7 @@ pub mod timer;
 pub mod user;
 pub mod util;
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 pub mod vm;
 
 #[cfg(feature = "coverage")]
@@ -106,13 +106,13 @@ unsafe fn init() {
 
     let early_cmdline = boot::parse_early_cmdline();
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     arch::if_tdx_enabled!({
     } else {
         // SAFETY: This function is called only once on the BSP.
         unsafe { arch::serial::init(&early_cmdline) };
     });
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     arch::serial::init(&early_cmdline);
 
     log::init(&early_cmdline);
@@ -142,7 +142,7 @@ unsafe fn init() {
     // SAFETY: This function is called only once on the BSP.
     unsafe { arch::late_init_on_bsp() };
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     arch::if_tdx_enabled!({
         // SAFETY: This function is called only once on the BSP.
         unsafe { arch::serial::init(&early_cmdline) };

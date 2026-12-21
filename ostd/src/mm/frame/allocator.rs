@@ -211,13 +211,13 @@ pub(crate) unsafe fn init() {
     let early_allocator = EARLY_ALLOCATOR.lock().take().unwrap();
     let early_allocated_ranges = early_allocator.allocated_regions();
 
-    #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
+    #[cfg(all(target_arch = "x86_64", not(miri), feature = "cvm_guest"))]
     let unaccepted_range = crate::if_tdx_enabled!({
         super::unaccepted::init_unaccepted_memory_state(&early_allocated_ranges)
     } else {
         0..0
     });
-    #[cfg(not(all(target_arch = "x86_64", feature = "cvm_guest")))]
+    #[cfg(not(all(target_arch = "x86_64", not(miri), feature = "cvm_guest")))]
     let unaccepted_range: Range<Paddr> = 0..0;
 
     let regions = &crate::boot::EARLY_INFO.get().unwrap().memory_regions;
@@ -374,7 +374,7 @@ pub(crate) fn early_alloc(layout: Layout) -> Option<Paddr> {
     let mut early_allocator = EARLY_ALLOCATOR.lock();
     let paddr = early_allocator.as_mut().unwrap().alloc(layout)?;
 
-    #[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
+    #[cfg(all(target_arch = "x86_64", not(miri), feature = "cvm_guest"))]
     crate::if_tdx_enabled!({
         // SAFETY: The early allocator only exists in the boot context of the BSP before the APs
         // boot up. Therefore, there are no other concurrent operations that accept pages.

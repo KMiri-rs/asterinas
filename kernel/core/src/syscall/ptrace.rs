@@ -3,7 +3,7 @@
 use ostd::mm::VmIo;
 
 use super::SyscallReturn;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::arch::ptrace as arch_ptrace;
 use crate::{
     prelude::*,
@@ -47,7 +47,7 @@ pub(super) fn sys_ptrace(
             let val = tracee.ptrace_peek_data(addr)?;
             ctx.user_space().write_val(data, &val)?;
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         PtraceRequest::PTRACE_PEEKUSER => {
             let tracee = ctx.posix_thread.get_tracee(tid)?;
             let tracee = tracee.as_posix_thread().unwrap();
@@ -61,7 +61,7 @@ pub(super) fn sys_ptrace(
 
             tracee.ptrace_poke_data(addr, data)?;
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         PtraceRequest::PTRACE_POKEUSER => {
             let tracee = ctx.posix_thread.get_tracee(tid)?;
             let tracee = tracee.as_posix_thread().unwrap();
@@ -82,7 +82,7 @@ pub(super) fn sys_ptrace(
 
             tracee.enqueue_signal(Box::new(UserSignal::new_kill(SIGKILL, ctx)));
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         PtraceRequest::PTRACE_SINGLESTEP => {
             let sig_num = parse_ptrace_injected_signal(data)?;
 
@@ -91,7 +91,7 @@ pub(super) fn sys_ptrace(
 
             tracee.ptrace_continue(PtraceContRequest::SingleStep(sig_num), ctx)?;
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         PtraceRequest::PTRACE_GETREGS => {
             let tracee = ctx.posix_thread.get_tracee(tid)?;
             let tracee = tracee.as_posix_thread().unwrap();
@@ -99,7 +99,7 @@ pub(super) fn sys_ptrace(
             let regs = tracee.ptrace_get_regs()?;
             ctx.user_space().write_val(data, &regs)?;
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         PtraceRequest::PTRACE_SETREGS => {
             let tracee = ctx.posix_thread.get_tracee(tid)?;
             let tracee = tracee.as_posix_thread().unwrap();
@@ -190,27 +190,27 @@ enum PtraceRequest {
     /// Reads a word from the thread's data space at address `addr`.
     PTRACE_PEEKDATA = 2,
     /// Reads a word from the thread's user area at offset `addr`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     PTRACE_PEEKUSER = 3,
     /// Writes the word `data` to the thread's text space at address `addr`.
     PTRACE_POKETEXT = 4,
     /// Writes the word `data` to the thread's data space at address `addr`.
     PTRACE_POKEDATA = 5,
     /// Writes the word `data` to the thread's user area at offset `addr`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     PTRACE_POKEUSER = 6,
     /// Continues the thread.
     PTRACE_CONT = 7,
     /// Kills the thread.
     PTRACE_KILL = 8,
     /// Single-steps the thread.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     PTRACE_SINGLESTEP = 9,
     /// Gets all general-purpose registers used by the thread.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     PTRACE_GETREGS = 12,
     /// Sets all general-purpose registers used by the thread.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     PTRACE_SETREGS = 13,
     /// Continues and stops at the next entry to or return from syscall.
     PTRACE_SYSCALL = 24,

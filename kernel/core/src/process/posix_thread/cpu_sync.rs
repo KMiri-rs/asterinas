@@ -247,7 +247,7 @@ impl UserReg for ostd::arch::cpu::context::FpuContext {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 impl UserReg for ostd::arch::cpu::context::FsBase {
     fn save_from_cpu(&mut self) {
         self.save();
@@ -258,7 +258,7 @@ impl UserReg for ostd::arch::cpu::context::FsBase {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 impl UserReg for ostd::arch::cpu::context::GsBase {
     fn save_from_cpu(&mut self) {
         let guard = ostd::irq::disable_local();

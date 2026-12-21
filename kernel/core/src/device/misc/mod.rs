@@ -10,7 +10,7 @@ use spin::Once;
 use super::registry::char::{MajorIdOwner, acquire_major};
 
 mod hwrng;
-#[cfg(all(target_arch = "x86_64", feature = "cvm_guest"))]
+#[cfg(all(target_arch = "x86_64", not(miri), feature = "cvm_guest"))]
 pub(crate) mod tdxguest;
 
 static MISC_MAJOR: Once<MajorIdOwner> = Once::new();
@@ -20,7 +20,7 @@ pub(super) fn init_in_first_kthread() {
 
     hwrng::init_in_first_kthread();
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     ostd::if_tdx_enabled!({
         tdxguest::init().unwrap();
     });

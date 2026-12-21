@@ -73,7 +73,15 @@ fn irq_entry(kind: u32, line: u32) {
         // Interrupts only occur if local IRQs are enabled.
         is_irq_enabled: true,
     };
-    handle_irq(&f, source, PrivilegeLevel::Kernel);
+    irq_handler(&f, &source);
+}
+
+/// Handles interrupts (only from kernel).
+//
+// As `trap_handler` on other platforms, this is not a Rust ABI function: a
+// panic must not unwind to the interrupted code.
+extern "C" fn irq_handler(f: &TrapFrame, source: &InterruptSource) {
+    handle_irq(f, *source, PrivilegeLevel::Kernel);
 }
 
 /// Handles a page fault that occurs in the kernel at `pc`.
@@ -87,7 +95,7 @@ pub(super) fn raise_page_fault(pc: Vaddr, info: RawPageFaultInfo) -> Vaddr {
 
     // A trap disables local IRQs. Returning from the trap restores them.
     disable_local();
-    trap_handler(&mut f, CpuException::PageFault(info));
+    trap_handler(&mut f, &CpuException::PageFault(info));
     if f.is_irq_enabled {
         enable_local();
     }
@@ -96,7 +104,7 @@ pub(super) fn raise_page_fault(pc: Vaddr, info: RawPageFaultInfo) -> Vaddr {
 }
 
 /// Handles exceptions (only from kernel).
-fn trap_handler(f: &mut TrapFrame, exception: CpuException) {
+extern "C" fn trap_handler(f: &mut TrapFrame, exception: &CpuException) {
     fn enable_local_if(cond: bool) {
         if cond {
             enable_local();
@@ -116,7 +124,7 @@ fn trap_handler(f: &mut TrapFrame, exception: CpuException) {
     enable_local_if(was_irq_enabled);
     match exception {
         CpuException::PageFault(info) => {
-            crate::mm::fault::handle_user_page_fault(f, &exception, info.addr);
+            crate::mm::fault::handle_user_page_fault(f, exception, info.addr);
         }
     }
     disable_local_if(was_irq_enabled);

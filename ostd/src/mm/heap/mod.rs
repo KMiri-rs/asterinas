@@ -131,7 +131,7 @@ unsafe impl GlobalAlloc for AllocDispatch {
             crate::arch::kern_miri_object_born(slot.as_ptr(), layout.size(), layout.align())
         };
         #[cfg(not(miri))]
-        let ptr = slot.as_ptr() as usize as *mut u8;
+        let ptr = slot.as_ptr();
 
         ptr
     }

@@ -6,30 +6,10 @@
 //! and virtio drivers name them.
 
 /// A helper trait that implements the read port operation.
-pub trait PortRead: Sized {
-    /// Reads a `Self` value from the given port.
-    ///
-    /// ## Safety
-    ///
-    /// This function is unsafe because the I/O port could have side effects that violate memory
-    /// safety.
-    unsafe fn read_from_port(_port: u16) -> Self {
-        unimplemented!()
-    }
-}
+pub trait PortRead {}
 
 /// A helper trait that implements the write port operation.
-pub trait PortWrite: Sized {
-    /// Writes a `Self` value to the given port.
-    ///
-    /// ## Safety
-    ///
-    /// This function is unsafe because the I/O port could have side effects that violate memory
-    /// safety.
-    unsafe fn write_to_port(_port: u16, _value: Self) {
-        unimplemented!()
-    }
-}
+pub trait PortWrite {}
 
 impl PortRead for u8 {}
 impl PortWrite for u8 {}

@@ -4,19 +4,20 @@
 #![feature(alloc_error_handler)]
 #![feature(btree_cursors)]
 #![feature(core_intrinsics)]
-#![cfg_attr(miri, feature(format_args_nl))]
 #![feature(linkage)]
 #![feature(min_specialization)]
 #![feature(negative_impls)]
 #![feature(ptr_metadata)]
 #![feature(sync_unsafe_cell)]
 #![cfg_attr(target_arch = "riscv64", feature(riscv_ext_intrinsics))]
-#![cfg_attr(target_arch = "x86_64", feature(iter_advance_by, macro_metavar_expr))]
+#![cfg_attr(
+    all(target_arch = "x86_64", not(miri)),
+    feature(iter_advance_by, macro_metavar_expr)
+)]
 #![cfg_attr(target_arch = "aarch64", feature(iter_next_chunk))]
 #![expect(internal_features)]
 #![no_std]
 #![warn(missing_docs)]
-#![cfg_attr(miri, allow(missing_docs, unused, unsafe_op_in_unsafe_fn))]
 
 extern crate alloc;
 #[macro_use]

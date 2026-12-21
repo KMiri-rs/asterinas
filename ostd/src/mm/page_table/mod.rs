@@ -2,6 +2,7 @@
 
 #![cfg_attr(
     any(
+        miri,
         target_arch = "riscv64",
         target_arch = "loongarch64",
         target_arch = "aarch64"

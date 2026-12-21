@@ -4,7 +4,6 @@ mod util;
 
 use core::ops::Range;
 
-use ostd_pod::Pod;
 pub(crate) use util::{
     __atomic_cmpxchg_fallible, __atomic_load_fallible, __memcpy_fallible, __memset_fallible,
     write_bytes,

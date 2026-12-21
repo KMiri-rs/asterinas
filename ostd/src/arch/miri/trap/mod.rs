@@ -14,7 +14,7 @@ use crate::{
         irq::{
             HwIrqLine, IRQ_CHIP, InterruptSource, disable_local, enable_local, is_local_enabled,
         },
-        timer::TIMER_IRQ,
+        timer::{self, TIMER_IRQ},
     },
     cpu::PrivilegeLevel,
     irq::call_irq_callback_functions,
@@ -64,6 +64,10 @@ fn irq_entry(kind: u32, line: u32) {
 
     // If the interrupt occurs in user mode, `UserContext::execute` handles it.
     if RawUserContext::try_leave_user_mode(source) {
+        if let InterruptSource::Timer = source {
+            // Interrupts are enabled again when this function returns.
+            timer::clear_pending();
+        }
         return;
     }
 

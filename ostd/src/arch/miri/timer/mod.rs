@@ -62,6 +62,14 @@ fn set_next_timer() {
     unsafe { kern_miri_timer_set(now() + TIMER_INTERVAL) };
 }
 
+/// Clears the pending interrupt of the timer without handling it.
+///
+/// The timer stops until `TIMER_IRQ` is handled, which sets it again.
+pub(super) fn clear_pending() {
+    // SAFETY: Stopping the timer does not affect memory safety.
+    unsafe { kern_miri_timer_set(u64::MAX) };
+}
+
 /// Returns the time since the machine started, in nanoseconds.
 pub(super) fn now() -> u64 {
     // SAFETY: Reading the clock has no side effects.

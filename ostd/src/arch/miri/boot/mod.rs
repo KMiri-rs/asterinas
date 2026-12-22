@@ -23,7 +23,6 @@ unsafe extern "Rust" {
     fn kern_miri_initrd(len: *mut usize) -> usize;
 
     /// Returns the number of entries in the memory map of the machine.
-    fn kern_miri_memory_map_len() -> usize;
 
     /// Reads the `index`-th entry of the memory map (`kind`: 1 for usable
     /// memory, 2 for reserved memory). Returns `false` if there is none.
@@ -117,13 +116,14 @@ fn parse_framebuffer_info() -> Option<BootloaderFramebufferArg> {
 fn parse_memory_regions() -> MemoryRegionArray {
     let mut regions = MemoryRegionArray::new();
 
-    // SAFETY: Reading the length of the memory map has no side effects.
-    let num_entries = unsafe { kern_miri_memory_map_len() };
-    for index in 0..num_entries {
+    for index in 0.. {
         let (mut base, mut len, mut kind) = (0, 0, 0);
         // SAFETY: The outputs are valid for writes.
         let exists = unsafe { kern_miri_memory_map_entry(index, &mut base, &mut len, &mut kind) };
-        if !exists || len == 0 {
+        if !exists {
+            break;
+        }
+        if len == 0 {
             continue;
         }
 

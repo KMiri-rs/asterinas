@@ -122,7 +122,7 @@ unsafe extern "Rust" {
     /// `align`, goes back to the heap allocator. A different layout than the
     /// object's is reported. Returns a pointer that only carries the address,
     /// for the allocator to reach the slot or frames.
-    pub(crate) fn kern_miri_object_died_layout(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
+    pub(crate) fn kern_miri_object_died(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
 
     /// Informs KMiri that the `size` bytes at `ptr`, on page frames that the
     /// kernel allocated, are one block of Rust memory from now on: an access

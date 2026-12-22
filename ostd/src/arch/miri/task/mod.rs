@@ -183,31 +183,44 @@ pub(crate) unsafe extern "C" fn kernel_task_entry_wrapper() {
 /// Returns the lowest address of the stack that ends at `stack_end`.
 ///
 /// Nothing tells the CPU how large a stack is: it ends at the first page below
-/// it that is not mapped, the guard page. The same is found here by walking the
+/// it that is not mapped, the guard page. The same is found here by reading the
 /// page table downwards from the top of the stack.
 fn stack_bottom(stack_end: Vaddr) -> Vaddr {
     let mut bottom = stack_end;
-    while is_mapped(bottom - PAGE_SIZE) {
-        bottom -= PAGE_SIZE;
+    // The entries of neighboring pages are next to each other in one last-level
+    // table, up to the first entry of the table.
+    while let Some(table) = last_level_table(bottom - PAGE_SIZE) {
+        for index in (0..=(bottom - PAGE_SIZE) / PAGE_SIZE % NR_ENTRIES).rev() {
+            // SAFETY: The page table nodes of the kernel half are never freed,
+            // and entries are only accessed atomically.
+            let pte = unsafe { (*table.wrapping_add(index)).load(Ordering::Acquire) };
+            if !PageTableEntry::from_usize(pte).is_present() {
+                return bottom;
+            }
+            bottom -= PAGE_SIZE;
+        }
     }
     bottom
 }
 
-/// Whether the current page table maps the page at `vaddr`.
-fn is_mapped(vaddr: Vaddr) -> bool {
+const NR_ENTRIES: usize = nr_subpage_per_huge::<PagingConsts>();
+
+/// Returns the last-level table of the current page table that holds the entry
+/// of the page at `vaddr`, if there is one.
+fn last_level_table(vaddr: Vaddr) -> Option<*const AtomicUsize> {
     let mut table = current_page_table_paddr();
-    for level in (1..=PagingConsts::NR_LEVELS).rev() {
-        let index =
-            vaddr / page_size::<PagingConsts>(level) % nr_subpage_per_huge::<PagingConsts>();
+    for level in (2..=PagingConsts::NR_LEVELS).rev() {
+        let index = vaddr / page_size::<PagingConsts>(level) % NR_ENTRIES;
         let pte_ptr = (paddr_to_vaddr(table) as *const AtomicUsize).wrapping_add(index);
-        // SAFETY: The page table nodes of the kernel half are never freed, and
-        // entries are only accessed atomically.
+        // SAFETY: As in `stack_bottom`.
         let pte = unsafe { (*pte_ptr).load(Ordering::Acquire) };
         match PageTableEntry::from_usize(pte).to_repr(level) {
-            PteScalar::Absent => return false,
+            PteScalar::Absent => return None,
             PteScalar::PageTable(next, _) => table = next,
-            PteScalar::Mapped(..) => return true,
+            PteScalar::Mapped(..) => {
+                unreachable!("a stack is mapped by pages of the smallest size")
+            }
         }
     }
-    unreachable!("a present entry at level 1 maps a page")
+    Some(paddr_to_vaddr(table) as *const AtomicUsize)
 }

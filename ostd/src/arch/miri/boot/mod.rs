@@ -22,8 +22,6 @@ unsafe extern "Rust" {
     /// loader put in memory, or 0 if there is none; its length goes to `len`.
     fn kern_miri_initrd(len: *mut usize) -> usize;
 
-    /// Returns the number of entries in the memory map of the machine.
-
     /// Reads the `index`-th entry of the memory map (`kind`: 1 for usable
     /// memory, 2 for reserved memory). Returns `false` if there is none.
     fn kern_miri_memory_map_entry(

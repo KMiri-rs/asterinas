@@ -2,7 +2,10 @@
 
 mod util;
 
-use core::ops::Range;
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 pub(crate) use util::{
     __atomic_cmpxchg_fallible, __atomic_load_fallible, __memcpy_fallible, __memset_fallible,
@@ -76,9 +79,6 @@ unsafe extern "Rust" {
     /// If any intermediate node points to a page that does not have
     /// the expected page state for a page table node, it will be treated as UB.
     fn kern_miri_set_root_page_table(root_paddr: Paddr);
-
-    /// Obtains the root_paddr of the currently active page table.
-    fn kern_miri_get_root_page_table() -> Paddr;
 
     /// Drops what the TLB of the current CPU holds for the page at `vaddr`.
     fn kern_miri_tlb_flush_addr(vaddr: Vaddr);
@@ -183,6 +183,15 @@ pub(crate) fn dma_taken_back(pa_range: &Range<Paddr>, map_daddr: Option<Daddr>) 
 #[repr(C)]
 pub(crate) struct PageTableEntry(usize);
 
+/// The root page table of each CPU, which other platforms read back from a register.
+static ROOTS: [AtomicUsize; crate::arch::cpu::local::MAX_NUM_CPUS] =
+    [const { AtomicUsize::new(0) }; crate::arch::cpu::local::MAX_NUM_CPUS];
+
+/// Notes that the CPU `cpu` starts with the root page table at `root_paddr`.
+pub(in crate::arch) fn init_root(cpu: usize, root_paddr: Paddr) {
+    ROOTS[cpu].store(root_paddr, Ordering::Relaxed);
+}
+
 /// Activates the given root-level page table.
 ///
 /// The TLB entries of the previous page table are flushed, except for the
@@ -193,14 +202,20 @@ pub(crate) struct PageTableEntry(usize);
 /// Changing the root-level page table is unsafe, because it's possible to violate memory safety by
 /// changing the page mapping.
 pub(crate) unsafe fn activate_page_table(root_paddr: Paddr) {
+    // An interrupt handler must not see `ROOTS` and the CPU disagree.
+    let irq_enabled = crate::arch::irq::is_local_enabled();
+    crate::arch::irq::disable_local();
     // SAFETY: The caller upholds the safety requirements.
     unsafe { kern_miri_set_root_page_table(root_paddr) };
+    ROOTS[crate::arch::cpu::current_cpu()].store(root_paddr, Ordering::Relaxed);
+    if irq_enabled {
+        crate::arch::irq::enable_local();
+    }
     tlb_flush_all_excluding_global();
 }
 
 pub(crate) fn current_page_table_paddr() -> Paddr {
-    // SAFETY: Reading the root address has no side effects.
-    unsafe { kern_miri_get_root_page_table() }
+    ROOTS[crate::arch::cpu::current_cpu()].load(Ordering::Relaxed)
 }
 
 /// Parses a bit-flag bits `val` in the representation of `from` to `to` in bits.

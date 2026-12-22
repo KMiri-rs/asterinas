@@ -11,11 +11,6 @@ use crate::{
     sync::{LocalIrqDisabled, SpinLock},
 };
 
-unsafe extern "Rust" {
-    /// Writes the `len` bytes at `ptr` to the console.
-    fn kern_miri_console_write(ptr: *const u8, len: usize);
-}
-
 /// The primary serial port, which serves as an early console.
 pub static SERIAL_PORT: Once<SpinLock<Serial, LocalIrqDisabled>> =
     Once::initialized(SpinLock::new(Serial::new()));
@@ -49,6 +44,5 @@ impl fmt::Write for Serial {
 pub(crate) fn init(_early_cmdline: &EarlyCmdline) {}
 
 pub(super) fn console_write(bytes: &[u8]) {
-    // SAFETY: The bytes are valid for reads.
-    unsafe { kern_miri_console_write(bytes.as_ptr(), bytes.len()) };
+    super::boot::BootInfo::print(bytes);
 }

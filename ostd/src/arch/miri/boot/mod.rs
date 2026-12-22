@@ -12,36 +12,80 @@ use crate::{
     mm::{Paddr, paddr_to_vaddr},
 };
 
-unsafe extern "Rust" {
-    /// Returns the physical address of the kernel command line that the boot
-    /// loader put in memory (a NUL byte ends it), or 0 if there is none; its
-    /// length without the NUL goes to `len`.
-    fn kern_miri_cmdline(len: *mut usize) -> usize;
+/// What KMiri tells the kernel when it starts it (KMiri's `src/mirch/boot_info.rs`).
+/// It is valid and unchanged for good.
+#[repr(C)]
+pub(in crate::arch) struct BootInfo {
+    version: usize,
+    size: usize,
+    pub(in crate::arch) cpus: usize,
+    /// Bit 0: the devices see memory through address translation.
+    pub(in crate::arch) flags: usize,
+    memory: *const [usize; 3],
+    memory_len: usize,
+    devices: *const [usize; 3],
+    devices_len: usize,
+    cmdline: *const u8,
+    cmdline_len: usize,
+    pub(in crate::arch) initrd: usize,
+    pub(in crate::arch) initrd_len: usize,
+    console: *mut u8,
+    root_page_table: usize,
+}
 
-    /// Returns the physical address of the initial RAM disk that the boot
-    /// loader put in memory, or 0 if there is none; its length goes to `len`.
-    fn kern_miri_initrd(len: *mut usize) -> usize;
+// SAFETY: It does not change.
+unsafe impl Send for BootInfo {}
+unsafe impl Sync for BootInfo {}
 
-    /// Reads the `index`-th entry of the memory map (`kind`: 1 for usable
-    /// memory, 2 for reserved memory). Returns `false` if there is none.
-    fn kern_miri_memory_map_entry(
-        index: usize,
-        base: *mut usize,
-        len: *mut usize,
-        kind: *mut u32,
-    ) -> bool;
+static BOOT_INFO: spin::Once<&'static BootInfo> = spin::Once::new();
 
-    /// Reads the `index`-th device of the machine: the physical address and
-    /// the length of its registers, and its interrupt line. Bit 0 of `flags`
-    /// tells whether its accesses to memory go through address translation.
-    /// Returns `false` if there is none, and leaves the outputs unwritten.
-    fn kern_miri_device_entry(
-        index: usize,
-        base: *mut usize,
-        len: *mut usize,
-        line: *mut u32,
-        flags: *mut u32,
-    ) -> bool;
+impl BootInfo {
+    /// Keeps what follows the null pointer at the end of the arguments of `miri_start`.
+    ///
+    /// # Safety
+    ///
+    /// They are the arguments of `miri_start`.
+    unsafe fn init(argc: isize, argv: *const *const u8) {
+        // SAFETY: KMiri puts the pointer there.
+        let info = unsafe { &*(*argv.offset(argc + 1)).cast::<BootInfo>() };
+        assert_eq!(info.version, 1, "boot information of another KMiri");
+        BOOT_INFO.call_once(|| info);
+    }
+
+    pub(in crate::arch) fn get() -> &'static Self {
+        BOOT_INFO.get().unwrap()
+    }
+
+    /// The memory map: physical address, length and kind (1 usable, 2 reserved).
+    pub(in crate::arch) fn memory(&self) -> &'static [[usize; 3]] {
+        // SAFETY: The table says so.
+        unsafe { core::slice::from_raw_parts(self.memory, self.memory_len) }
+    }
+
+    /// The devices: physical address and length of the registers, interrupt line.
+    pub(in crate::arch) fn devices(&self) -> &'static [[usize; 3]] {
+        // SAFETY: The table says so.
+        unsafe { core::slice::from_raw_parts(self.devices, self.devices_len) }
+    }
+
+    /// Shows `bytes` on the console, a UART that is always ready. Nothing before the entry
+    /// has kept the boot information.
+    pub(in crate::arch) fn print(bytes: &[u8]) {
+        let Some(info) = BOOT_INFO.get() else { return };
+        for &byte in bytes {
+            // SAFETY: It is the transmit register.
+            unsafe { info.console.write_volatile(byte) };
+        }
+    }
+
+    /// The command line, empty without one.
+    pub(in crate::arch) fn cmdline(&self) -> &'static [u8] {
+        if self.cmdline.is_null() {
+            return &[];
+        }
+        // SAFETY: The table says so.
+        unsafe { core::slice::from_raw_parts(self.cmdline, self.cmdline_len) }
+    }
 }
 
 /// A device of the machine, whose registers are laid out as VIRTIO over MMIO
@@ -61,18 +105,12 @@ pub struct MmioDevice {
 
 /// Returns the devices of the machine.
 pub fn mmio_devices() -> impl Iterator<Item = MmioDevice> {
-    (0..).map_while(|index| {
-        let (mut base, mut size, mut irq_line, mut flags) = (0, 0, 0, 0);
-        // SAFETY: The outputs are valid for writes.
-        let exists = unsafe {
-            kern_miri_device_entry(index, &mut base, &mut size, &mut irq_line, &mut flags)
-        };
-        exists.then_some(MmioDevice {
-            base,
-            size,
-            irq_line,
-            has_dma_translation: flags & 1 != 0,
-        })
+    let info = BootInfo::get();
+    info.devices().iter().map(|&[base, size, line]| MmioDevice {
+        base,
+        size,
+        irq_line: line as u32,
+        has_dma_translation: info.flags & 1 != 0,
     })
 }
 
@@ -81,23 +119,11 @@ fn parse_bootloader_name() -> &'static str {
 }
 
 fn parse_kernel_commandline() -> &'static str {
-    let mut len = 0;
-    // SAFETY: `len` is valid for writes.
-    let paddr = unsafe { kern_miri_cmdline(&mut len) };
-    if paddr == 0 {
-        return "";
-    }
-
-    // SAFETY: The boot loader put the command line in reserved memory, which
-    // nothing else uses, so it will live as an immutable reference for `'static`.
-    let bytes = unsafe { core::slice::from_raw_parts(paddr_to_vaddr(paddr) as *const u8, len) };
-    core::str::from_utf8(bytes).unwrap()
+    core::str::from_utf8(BootInfo::get().cmdline()).unwrap()
 }
 
 fn parse_initramfs() -> Option<&'static [u8]> {
-    let mut len = 0;
-    // SAFETY: `len` is valid for writes.
-    let paddr = unsafe { kern_miri_initrd(&mut len) };
+    let (paddr, len) = (BootInfo::get().initrd, BootInfo::get().initrd_len);
     if paddr == 0 {
         return None;
     }
@@ -114,13 +140,7 @@ fn parse_framebuffer_info() -> Option<BootloaderFramebufferArg> {
 fn parse_memory_regions() -> MemoryRegionArray {
     let mut regions = MemoryRegionArray::new();
 
-    for index in 0.. {
-        let (mut base, mut len, mut kind) = (0, 0, 0);
-        // SAFETY: The outputs are valid for writes.
-        let exists = unsafe { kern_miri_memory_map_entry(index, &mut base, &mut len, &mut kind) };
-        if !exists {
-            break;
-        }
+    for &[base, len, kind] in BootInfo::get().memory() {
         if len == 0 {
             continue;
         }
@@ -144,7 +164,7 @@ fn parse_memory_regions() -> MemoryRegionArray {
 /// The `main` that OSDK generates for KMiri calls this on the BSP.
 // SAFETY: The name does not collide with other symbols.
 #[unsafe(no_mangle)]
-pub fn miri_boot() {
+pub fn miri_boot(argc: isize, argv: *const *const u8) {
     use crate::boot::{EARLY_INFO, EarlyBootInfo};
 
     unsafe extern "C" {
@@ -155,6 +175,10 @@ pub fn miri_boot() {
     //
     // SAFETY: No CPU-local variable has been accessed.
     unsafe { crate::arch::cpu::local::set_base(__cpu_local_start as *const () as u64) };
+
+    // SAFETY: `miri_start` passes its arguments on.
+    unsafe { BootInfo::init(argc, argv) };
+    crate::arch::mm::init_root(0, BootInfo::get().root_page_table);
 
     EARLY_INFO.call_once(|| EarlyBootInfo {
         bootloader_name: parse_bootloader_name(),

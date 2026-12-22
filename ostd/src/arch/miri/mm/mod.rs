@@ -248,7 +248,7 @@ impl PageTableEntry {
         }
     }
 
-    fn is_present(&self) -> bool {
+    pub(in crate::arch) fn is_present(&self) -> bool {
         // For PT child, `PRESENT` should be set; for huge page or the leaf
         // child page, `HUGE` should be set.
         self.0 & PteFlags::PRESENT.bits() != 0 || self.0 & PteFlags::HUGE.bits() != 0

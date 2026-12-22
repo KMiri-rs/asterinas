@@ -20,7 +20,8 @@ pub static KERNEL_MAIN_RUNS: core::sync::atomic::AtomicBool =
 // SAFETY: The name does not collide with other symbols.
 #[unsafe(no_mangle)]
 fn __ostd_kernel_panic_handler(info: &core::panic::PanicInfo) -> ! {
-    __ostd_panic_handler(info)
+    // Not `__ostd_panic_handler`: that is the test runner's here, which calls this function.
+    default_panic_handler(info)
 }
 
 /// The default panic handler for OSTD based kernels.
@@ -31,6 +32,10 @@ fn __ostd_kernel_panic_handler(info: &core::panic::PanicInfo) -> ! {
 // SAFETY: The name does not collide with other symbols.
 #[unsafe(no_mangle)]
 pub fn __ostd_panic_handler(info: &core::panic::PanicInfo) -> ! {
+    default_panic_handler(info)
+}
+
+fn default_panic_handler(info: &core::panic::PanicInfo) -> ! {
     let _irq_guard = crate::irq::disable_local();
 
     crate::cpu_local_cell! {

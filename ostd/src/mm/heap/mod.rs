@@ -153,7 +153,7 @@ unsafe impl GlobalAlloc for AllocDispatch {
         // SAFETY: The validity of the pointer is guaranteed by the caller.
         #[cfg(miri)]
         let ptr = unsafe {
-            crate::arch::kern_miri_object_died_layout(ptr, layout.size(), layout.align())
+            crate::arch::kern_miri_object_died(ptr, layout.size(), layout.align())
         };
 
         // SAFETY: The validity of the pointer is guaranteed by the caller. The

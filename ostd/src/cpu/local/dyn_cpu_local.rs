@@ -252,7 +252,7 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
             // and nothing uses it from here on.
             #[cfg(miri)]
             unsafe {
-                crate::arch::kern_miri_object_died_layout(ptr.cast(), ITEM_SIZE, ITEM_SIZE);
+                crate::arch::kern_miri_object_died(ptr.cast(), ITEM_SIZE, ITEM_SIZE);
             }
         }
         let _ = ManuallyDrop::new(cpu_local);

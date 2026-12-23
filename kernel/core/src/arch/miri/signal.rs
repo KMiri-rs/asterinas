@@ -9,7 +9,9 @@ use crate::{
 
 impl SignalContext for UserContext {
     fn set_arguments(&mut self, sig_num: SigNum, siginfo_addr: usize, ucontext_addr: usize) {
-        self.general_regs_mut().args[..3].copy_from_slice(&[
+        // The return value of an interrupted system call was in the same place. The
+        // signal frame has it already.
+        self.position_mut().values[..3].copy_from_slice(&[
             sig_num.as_u8() as usize,
             siginfo_addr,
             ucontext_addr,

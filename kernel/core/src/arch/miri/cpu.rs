@@ -3,7 +3,7 @@
 use core::fmt;
 
 use ostd::{
-    arch::cpu::context::{CpuException, GeneralRegs, UserContext},
+    arch::cpu::context::{CpuException, UserContext, UserEntry, UserPosition},
     cpu::PinCurrentCpu,
     mm::Vaddr,
     task::DisabledPreemptGuard,
@@ -17,19 +17,20 @@ use crate::{
 
 impl LinuxAbi for UserContext {
     fn syscall_num(&self) -> usize {
-        self.general_regs().nr
+        self.entry().words[0]
     }
 
     fn syscall_ret(&self) -> usize {
-        self.general_regs().ret[0]
+        self.position().values[0]
     }
 
     fn set_syscall_ret(&mut self, ret: usize) {
-        self.general_regs_mut().ret[0] = ret;
+        self.position_mut().values[0] = ret;
     }
 
     fn syscall_args(&self) -> [usize; 6] {
-        self.general_regs().args
+        let [_nr, args @ ..] = self.entry().words;
+        args
     }
 }
 
@@ -43,11 +44,10 @@ pub(crate) struct SigContext {
     pc: usize,
     sp: usize,
     tls: usize,
-    nr: usize,
-    args: [usize; 6],
-    ret: [usize; 4],
+    values: [usize; 4],
+    entry_kind: usize,
+    entry_words: [usize; 7],
     fpu_context_addr: Vaddr,
-    _reserved: usize,
 }
 
 // The stack pointer is 16-byte aligned when a signal handler starts and
@@ -57,32 +57,35 @@ const _: () = assert!(size_of::<ucontext_t>() % 16 == 0);
 
 impl SigContext {
     pub(crate) fn copy_user_regs_to(&self, dst: &mut UserContext) {
-        *dst.general_regs_mut() = GeneralRegs {
+        *dst.position_mut() = UserPosition {
             pc: self.pc,
             sp: self.sp,
             tls: self.tls,
-            nr: self.nr,
-            args: self.args,
-            ret: self.ret,
+            values: self.values,
+        };
+        // Why the program entered the kernel then: the handler, too, entered it
+        // since.
+        *dst.entry_mut() = UserEntry {
+            kind: self.entry_kind,
+            words: self.entry_words,
         };
     }
 
     pub(crate) fn copy_user_regs_from(&mut self, src: &UserContext) {
-        let GeneralRegs {
+        let UserPosition {
             pc,
             sp,
             tls,
-            nr,
-            args,
-            ret,
-        } = *src.general_regs();
+            values,
+        } = *src.position();
+        let UserEntry { kind, words } = *src.entry();
         *self = Self {
             pc,
             sp,
             tls,
-            nr,
-            args,
-            ret,
+            values,
+            entry_kind: kind,
+            entry_words: words,
             ..*self
         };
     }

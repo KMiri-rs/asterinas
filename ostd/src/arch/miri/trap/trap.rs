@@ -4,7 +4,7 @@
 
 use crate::{
     arch::{
-        cpu::context::{CpuException, GeneralRegs, RawPageFaultInfo},
+        cpu::context::{CpuException, RawPageFaultInfo, UserEntry, UserPosition},
         irq::{InterruptSource, disable_local, enable_local},
     },
     cpu_local_cell,
@@ -31,12 +31,14 @@ impl TrapFrameApi for TrapFrame {
     }
 }
 
-/// Saved registers on a trap.
+/// What the kernel keeps of a user program while it is not running.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub(in crate::arch) struct RawUserContext {
-    /// General registers.
-    pub(in crate::arch) general: GeneralRegs,
+    /// Where the program goes on.
+    pub(in crate::arch) position: UserPosition,
+    /// Why it entered the kernel.
+    pub(in crate::arch) entry: UserEntry,
 }
 
 /// The reason why the CPU leaves user mode.
@@ -51,15 +53,13 @@ pub(in crate::arch) enum UserTrap {
 }
 
 unsafe extern "Rust" {
-    /// Runs the user program from where `regs` says until it needs the kernel.
+    /// Runs the user program from `pos` until it needs the kernel, and sets
+    /// `why` to the reason.
     ///
-    /// `ctx` tells the user context from the others. The return value is
-    /// - 0 for a system call, whose number and arguments are in `regs`;
-    /// - 1 for a page fault, where `out` holds the address, whether the access
-    ///   was a write, and whether the page was present; or
-    /// - 2 if the program ran for a while or is interrupted, where interrupts
-    ///   should be enabled for a while before the program continues.
-    fn kern_miri_user_step(ctx: usize, regs: *mut GeneralRegs, out: *mut usize) -> usize;
+    /// `ctx` tells the user context from the others. If the program ran for a
+    /// while or is interrupted, interrupts should be enabled for a while
+    /// before it continues.
+    fn kern_miri_user_step(ctx: usize, pos: *mut UserPosition, why: *mut UserEntry);
 }
 
 cpu_local_cell! {
@@ -85,27 +85,32 @@ impl RawUserContext {
     pub(in crate::arch) fn run(&mut self, _guard: &DisabledLocalIrqGuard) -> UserTrap {
         // The context of a task stays at the same address.
         let ctx = core::ptr::from_ref(self).addr();
-        let mut out = [0; 3];
 
         loop {
-            // SAFETY: Both `self.general` and `out` are valid for reads and
-            // writes.
-            match unsafe { kern_miri_user_step(ctx, &mut self.general, out.as_mut_ptr()) } {
-                0 => return UserTrap::Syscall,
-                1 => {
-                    let [addr, is_write, is_present] = out;
+            // SAFETY: Both `self.position` and `self.entry` are valid for reads
+            // and writes.
+            unsafe { kern_miri_user_step(ctx, &mut self.position, &mut self.entry) };
+            match self.entry.kind {
+                UserEntry::SYSCALL => {
+                    // The program has taken the values, maybe as the arguments of a
+                    // signal handler. The return value is only the first of them.
+                    self.position.values = [0; 4];
+                    return UserTrap::Syscall;
+                }
+                UserEntry::PAGE_FAULT => {
+                    let [addr, is_write, is_present, ..] = self.entry.words;
                     return UserTrap::Exception(CpuException::PageFault(RawPageFaultInfo {
                         addr,
                         is_write: is_write != 0,
                         is_present: is_present != 0,
                     }));
                 }
-                2 => {
+                UserEntry::INTERRUPT => {
                     if let Some(source) = Self::take_interrupt() {
                         return UserTrap::Interrupt(source);
                     }
                 }
-                kind => panic!("Cannot handle unknown user step: {}", kind),
+                kind => panic!("cannot handle the user program entering the kernel for {}", kind),
             }
         }
     }

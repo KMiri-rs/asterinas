@@ -8,9 +8,20 @@
 
 extern crate #TARGET_NAME#;
 
+/// Makes a Rust function the program `/init`, which KMiri interprets as user
+/// code. The crate that `KMIRI_USER_PROGRAM` names defines it (`cargo osdk miri`);
+/// without one, `/init` is the program that the KMiri configuration names.
+// SAFETY: The name does not collide with other symbols.
+#[cfg(miri)]
+#[unsafe(no_mangle)]
+#[linkage = "weak"]
+fn kmiri_user_program() {}
+
 #[cfg(miri)]
 #[unsafe(no_mangle)]
 fn miri_start(argc: isize, argv: *const *const u8) -> isize {
+    kmiri_user_program();
+
     ostd::arch::boot::miri_boot(argc, argv);
 
     0

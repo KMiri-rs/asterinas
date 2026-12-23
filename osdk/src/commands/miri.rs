@@ -134,6 +134,22 @@ pub static KTEST_CRATE_WHITELIST: Option<&[&str]> = Some(&{:#?});
         main_rs_content.push_str(&ktest_main_rs);
         fs::write(&main_rs_path, main_rs_content).unwrap();
     }
+    // The user program (a crate that defines `kmiri_user_program`), linked with the kernel.
+    if let Ok(path) = std::env::var("KMIRI_USER_PROGRAM") {
+        let manifest_path = target_crate_dir.join("Cargo.toml");
+        let mut manifest: toml::Table =
+            toml::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        let mut dep = toml::Table::new();
+        dep.insert("path".to_string(), toml::Value::String(path));
+        manifest["dependencies"]
+            .as_table_mut()
+            .unwrap()
+            .insert("kmiri-user-program".to_string(), toml::Value::Table(dep));
+        fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
+        let mut main_rs_content = fs::read_to_string(&main_rs_path).unwrap();
+        main_rs_content.push_str("\n#[cfg(miri)]\nextern crate kmiri_user_program;\n");
+        fs::write(&main_rs_path, main_rs_content).unwrap();
+    }
     // Build the kernel with the given base crate
     let target_name = get_current_crates()[0].name.clone();
     let default_bundle_directory = osdk_output_directory.join(target_name);

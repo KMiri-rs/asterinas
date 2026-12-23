@@ -14,7 +14,7 @@ use crate::{
         irq::{
             HwIrqLine, IRQ_CHIP, InterruptSource, disable_local, enable_local, is_local_enabled,
         },
-        timer::{self, TIMER_IRQ},
+        timer::TIMER_IRQ,
     },
     cpu::PrivilegeLevel,
     irq::call_irq_callback_functions,
@@ -23,7 +23,7 @@ use crate::{
 
 unsafe extern "Rust" {
     /// Registers the function that KMiri calls, with interrupts disabled, when
-    /// it delivers an interrupt on any CPU. Interrupts are enabled again when
+    /// it delivers an interrupt on any CPU that is in the kernel. Interrupts are enabled again when
     /// the function returns.
     fn kern_miri_register_irq_entry(entry: fn(kind: u32, line: u32));
 }
@@ -51,25 +51,12 @@ pub(crate) unsafe fn init_on_cpu() {
     // `init_on_bsp` has registered the entry for all CPUs.
 }
 
-/// The entry of all interrupts.
+/// The entry of all interrupts that occur in the kernel. One that occurs in user
+/// mode ends `RawUserContext::run`.
 ///
 /// `line` is the interrupt line if the interrupt is from a device.
 fn irq_entry(kind: u32, line: u32) {
-    let source = match kind {
-        0 => InterruptSource::Timer,
-        1 => InterruptSource::Software,
-        2 => InterruptSource::External(line),
-        _ => panic!("Cannot handle unknown interrupt: {}", kind),
-    };
-
-    // If the interrupt occurs in user mode, `UserContext::execute` handles it.
-    if RawUserContext::try_leave_user_mode(source) {
-        if let InterruptSource::Timer = source {
-            // Interrupts are enabled again when this function returns.
-            timer::clear_pending();
-        }
-        return;
-    }
+    let source = InterruptSource::new(kind, line);
 
     let f = TrapFrame {
         // KMiri keeps the program counter of the interrupted code to itself.

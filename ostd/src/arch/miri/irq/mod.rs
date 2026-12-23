@@ -35,6 +35,19 @@ pub(super) enum InterruptSource {
     External(u32),
 }
 
+impl InterruptSource {
+    /// The source that KMiri tells as `kind` and `line`, where `line` is the
+    /// interrupt line if the interrupt is from a device.
+    pub(super) fn new(kind: u32, line: u32) -> Self {
+        match kind {
+            0 => Self::Timer,
+            1 => Self::Software,
+            2 => Self::External(line),
+            _ => panic!("cannot handle unknown interrupt: {}", kind),
+        }
+    }
+}
+
 impl HwIrqLine {
     pub(super) fn new(irq_num: u8, source: InterruptSource) -> Self {
         Self { irq_num, source }

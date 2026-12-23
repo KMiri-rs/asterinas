@@ -9,7 +9,7 @@ use crate::{
     user::{ReturnReason, UserContextApi, UserContextApiInternal, UserModeHooks},
 };
 
-/// Userspace CPU context, including general-purpose registers and exception information.
+/// Userspace CPU context: where the user program goes on, and why it entered the kernel.
 #[repr(C)]
 #[derive(Clone, Debug, Default)]
 pub struct UserContext {
@@ -17,25 +17,46 @@ pub struct UserContext {
     exception: Option<CpuException>,
 }
 
-/// General registers.
+/// Where a user program goes on.
 ///
-/// A user program under KMiri is a sequence of steps, not machine code. These
-/// are the registers through which the kernel and the program communicate.
+/// A user program under KMiri is a sequence of steps, not machine code, and
+/// KMiri's CPUs have no registers. This is all that the kernel sets.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct GeneralRegs {
+pub struct UserPosition {
     /// The program counter.
     pub pc: usize,
     /// The stack pointer.
     pub sp: usize,
     /// The thread-local storage pointer.
     pub tls: usize,
-    /// The system call number.
-    pub nr: usize,
-    /// The arguments of a system call or a signal handler.
-    pub args: [usize; 6],
-    /// The return values of a system call.
-    pub ret: [usize; 4],
+    /// What the kernel hands to the program: the return value of a system
+    /// call, or the arguments of a signal handler.
+    pub values: [usize; 4],
+}
+
+/// Why a user program entered the kernel.
+///
+/// The kernel must keep it as long as the [`UserPosition`] that belongs to it:
+/// KMiri reads the number of a system call that is to be made again.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UserEntry {
+    /// The kind of the reason: [`Self::SYSCALL`] or another one.
+    pub kind: usize,
+    /// What the kind tells. The words that it does not use are zero.
+    pub words: [usize; 7],
+}
+
+impl UserEntry {
+    /// A system call. The words are its number and its arguments.
+    pub const SYSCALL: usize = 0;
+    /// A page fault. The words are the address, whether the access was a
+    /// write, and whether the page was present.
+    pub const PAGE_FAULT: usize = 1;
+    /// An interrupt. The words are what the interrupt entry of the kernel gets
+    /// for one that occurs there: the kind, and the interrupt line.
+    pub const INTERRUPT: usize = 2;
 }
 
 /// CPU exceptions.
@@ -57,16 +78,24 @@ pub struct RawPageFaultInfo {
 }
 
 impl UserContext {
-    // Methods shared across all architectures (i.e., general registers and exceptions).
-
-    /// Returns a reference to the general registers.
-    pub fn general_regs(&self) -> &GeneralRegs {
-        &self.user_context.general
+    /// Returns a reference to where the user program goes on.
+    pub fn position(&self) -> &UserPosition {
+        &self.user_context.position
     }
 
-    /// Returns a mutable reference to the general registers.
-    pub fn general_regs_mut(&mut self) -> &mut GeneralRegs {
-        &mut self.user_context.general
+    /// Returns a mutable reference to where the user program goes on.
+    pub fn position_mut(&mut self) -> &mut UserPosition {
+        &mut self.user_context.position
+    }
+
+    /// Returns a reference to why the user program entered the kernel.
+    pub fn entry(&self) -> &UserEntry {
+        &self.user_context.entry
+    }
+
+    /// Returns a mutable reference to why the user program entered the kernel.
+    pub fn entry_mut(&mut self) -> &mut UserEntry {
+        &mut self.user_context.entry
     }
 
     /// Takes the CPU exception out.
@@ -78,12 +107,12 @@ impl UserContext {
 
     /// Gets the value of the thread-local storage pointer.
     pub fn tls_pointer(&self) -> usize {
-        self.user_context.general.tls
+        self.user_context.position.tls
     }
 
     /// Sets the value of the thread-local storage pointer.
     pub fn set_tls_pointer(&mut self, tls: usize) {
-        self.user_context.general.tls = tls;
+        self.user_context.position.tls = tls;
     }
 }
 
@@ -119,7 +148,7 @@ impl UserContextApiInternal for UserContext {
 
     fn as_trap_frame(&self) -> TrapFrame {
         TrapFrame {
-            pc: self.user_context.general.pc,
+            pc: self.user_context.position.pc,
             // Local IRQs are always enabled in user mode.
             is_irq_enabled: true,
         }
@@ -128,19 +157,19 @@ impl UserContextApiInternal for UserContext {
 
 impl UserContextApi for UserContext {
     fn instruction_pointer(&self) -> usize {
-        self.user_context.general.pc
+        self.user_context.position.pc
     }
 
     fn set_instruction_pointer(&mut self, ip: usize) {
-        self.user_context.general.pc = ip;
+        self.user_context.position.pc = ip;
     }
 
     fn stack_pointer(&self) -> usize {
-        self.user_context.general.sp
+        self.user_context.position.sp
     }
 
     fn set_stack_pointer(&mut self, sp: usize) {
-        self.user_context.general.sp = sp;
+        self.user_context.position.sp = sp;
     }
 }
 

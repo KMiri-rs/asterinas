@@ -10,9 +10,6 @@ use crate::{
 };
 
 unsafe extern "Rust" {
-    /// Returns the number of CPUs of the machine, whose IDs count from 0.
-    fn kern_miri_cpu_count() -> usize;
-
     /// Starts CPU `cpu`, which runs `func(arg)` on the stack that ends at
     /// `stack_end`. Everything the caller did before happens before the CPU's
     /// first step.
@@ -26,8 +23,7 @@ unsafe extern "Rust" {
 }
 
 pub(crate) fn count_processors() -> Option<u32> {
-    // SAFETY: Reading the number of CPUs has no side effects.
-    let count = unsafe { kern_miri_cpu_count() };
+    let count = super::BootInfo::get().cpus;
     assert!(count <= crate::arch::cpu::local::MAX_NUM_CPUS);
 
     Some(count as u32)
@@ -50,6 +46,9 @@ pub(crate) unsafe fn bringup_all_aps(info_ptr: *const PerApRawInfo, _pt_ptr: Pad
         // SAFETY: The caller ensures that `info_ptr` points to an entry for
         // each AP.
         let stack_end = unsafe { (*info_ptr.add(hw_cpu_id - 1)).stack_top } as usize;
+
+        // The AP starts with the root page table of the CPU that starts it.
+        crate::arch::mm::init_root(hw_cpu_id, crate::arch::mm::current_page_table_paddr());
 
         // SAFETY: Each hardware CPU ID is iterated over exactly once here so
         // we won't boot up one CPU twice. The boot stack is only used by this

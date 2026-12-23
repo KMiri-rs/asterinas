@@ -15,7 +15,7 @@
 
 use crate::{
     arch::{cpu::context::RawPageFaultInfo, trap::raise_page_fault},
-    mm::Vaddr,
+    mm::{PAGE_SIZE, Vaddr},
 };
 
 unsafe extern "Rust" {
@@ -26,7 +26,6 @@ unsafe extern "Rust" {
 
     /// Sets bytes to `value` up to the first byte whose write page-faults.
     /// Returns the number of bytes set and describes the fault in `fault`.
-    fn kern_miri_fill(dst: *mut u8, value: u8, len: usize, fault: *mut [usize; 2]) -> usize;
 
     /// Atomically loads the `u32` at `ptr`, as one step of the machine, unless
     /// the read page-faults (then the value is meaningless). Describes the fault
@@ -135,6 +134,18 @@ pub(crate) unsafe fn __memcpy_fallible(dst: *mut u8, src: *const u8, size: usize
     remaining
 }
 
+/// Zeros to fill memory from.
+static ZEROS: [u8; PAGE_SIZE] = [0; PAGE_SIZE];
+
+/// Calls `copy` with a page of bytes that are all `value`.
+fn with_page_of<R>(value: u8, copy: impl FnOnce(&[u8; PAGE_SIZE]) -> R) -> R {
+    if value == 0 {
+        copy(&ZEROS)
+    } else {
+        copy(&[value; PAGE_SIZE])
+    }
+}
+
 /// Fills `size` bytes at `dst` with the specified `value`. This function works
 /// with exception handling and can recover from page faults. The number of
 /// bytes that failed to set is returned.
@@ -144,18 +155,22 @@ pub(crate) unsafe fn __memcpy_fallible(dst: *mut u8, src: *const u8, size: usize
 /// The range must be valid for writes, or in user space.
 pub(crate) unsafe fn __memset_fallible(dst: *mut u8, value: u8, size: usize) -> usize {
     let (mut dst, mut remaining) = (dst, size);
-    while remaining > 0 {
-        let mut fault = PageFault::none();
-        // SAFETY: The caller ensures that the range is valid for writes or in
-        // user space, where a byte that is not mapped faults.
-        let set = unsafe { kern_miri_fill(dst, value, remaining, &mut fault.0) };
-        dst = dst.wrapping_add(set);
-        remaining -= set;
-        if fault.raise_at(label::MEMSET_SET) == label::MEMSET_EXIT {
-            break;
+    with_page_of(value, |page| {
+        while remaining > 0 {
+            let mut fault = PageFault::none();
+            // SAFETY: The caller ensures that the range is valid for writes or in
+            // user space, where a byte that is not mapped faults.
+            let set = unsafe {
+                kern_miri_copy(dst, page.as_ptr(), remaining.min(PAGE_SIZE), &mut fault.0)
+            };
+            dst = dst.wrapping_add(set);
+            remaining -= set;
+            if fault.raise_at(label::MEMSET_SET) == label::MEMSET_EXIT {
+                break;
+            }
         }
-    }
-    remaining
+        remaining
+    })
 }
 
 /// Sets `count` bytes at `dst` to `val`, as `core::ptr::write_bytes` does. It
@@ -166,9 +181,21 @@ pub(crate) unsafe fn __memset_fallible(dst: *mut u8, value: u8, size: usize) -> 
 ///
 /// The range must be valid for writes, as for `core::ptr::write_bytes`.
 pub(crate) unsafe fn write_bytes(dst: *mut u8, val: u8, count: usize) {
-    // SAFETY: The caller guarantees that the range is valid for writes. With
-    // no place to describe a fault, none may happen.
-    unsafe { kern_miri_fill(dst, val, count, core::ptr::null_mut()) };
+    with_page_of(val, |page| {
+        for done in (0..count).step_by(PAGE_SIZE) {
+            let len = (count - done).min(PAGE_SIZE);
+            // SAFETY: The caller guarantees that the range is valid for writes. With
+            // no place to describe a fault, none may happen.
+            unsafe {
+                kern_miri_copy(
+                    dst.wrapping_add(done),
+                    page.as_ptr(),
+                    len,
+                    core::ptr::null_mut(),
+                )
+            };
+        }
+    })
 }
 
 /// Atomically loads a 32-bit integer value. This function works with exception

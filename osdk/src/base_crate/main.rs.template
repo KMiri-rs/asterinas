@@ -11,11 +11,7 @@ extern crate #TARGET_NAME#;
 #[cfg(miri)]
 #[unsafe(no_mangle)]
 fn miri_start(argc: isize, argv: *const *const u8) -> isize {
-    // Safety: trust miri interpreter to correctly set up entry fn arguments.
-    let args = unsafe { core::slice::from_raw_parts(argv, argc as usize) };
-    ostd::miri_println!("argc={argc} argv={argv:p}\nargs={args:?}");
-
-    ostd::arch::boot::miri_boot();
+    ostd::arch::boot::miri_boot(argc, argv);
 
     0
 }

@@ -54,7 +54,8 @@ impl UserEntry {
     /// A page fault. The words are the address, whether the access was a
     /// write, and whether the page was present.
     pub const PAGE_FAULT: usize = 1;
-    /// An interrupt, or the program ran for a while.
+    /// An interrupt. The words are what the interrupt entry of the kernel gets
+    /// for one that occurs there: the kind, and the interrupt line.
     pub const INTERRUPT: usize = 2;
 }
 

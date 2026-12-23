@@ -5,9 +5,8 @@
 use crate::{
     arch::{
         cpu::context::{CpuException, RawPageFaultInfo, UserEntry, UserPosition},
-        irq::{InterruptSource, disable_local, enable_local},
+        irq::InterruptSource,
     },
-    cpu_local_cell,
     irq::DisabledLocalIrqGuard,
     mm::fault::TrapFrameApi,
 };
@@ -56,25 +55,11 @@ unsafe extern "Rust" {
     /// Runs the user program from `pos` until it needs the kernel, and sets
     /// `why` to the reason.
     ///
-    /// `ctx` tells the user context from the others. If the program ran for a
-    /// while or is interrupted, interrupts should be enabled for a while
-    /// before it continues.
+    /// `ctx` tells the user context from the others. Interrupts are disabled
+    /// before and after, and enabled while the program runs. One that arrives
+    /// then is taken, and is the reason.
     fn kern_miri_user_step(ctx: usize, pos: *mut UserPosition, why: *mut UserEntry);
 }
-
-cpu_local_cell! {
-    /// Whether the CPU is in user mode.
-    static IS_IN_USER_MODE: bool = false;
-    /// The [`InterruptSource`] of the interrupt that makes the CPU leave user
-    /// mode. The first one is the kind, and the second one is the line.
-    static USER_IRQ_KIND: u32 = USER_IRQ_NONE;
-    static USER_IRQ_LINE: u32 = 0;
-}
-
-const USER_IRQ_NONE: u32 = 0;
-const USER_IRQ_TIMER: u32 = 1;
-const USER_IRQ_SOFTWARE: u32 = 2;
-const USER_IRQ_EXTERNAL: u32 = 3;
 
 impl RawUserContext {
     /// Goes to user space with the context, and comes back when a trap occurs.
@@ -86,71 +71,29 @@ impl RawUserContext {
         // The context of a task stays at the same address.
         let ctx = core::ptr::from_ref(self).addr();
 
-        loop {
-            // SAFETY: Both `self.position` and `self.entry` are valid for reads
-            // and writes.
-            unsafe { kern_miri_user_step(ctx, &mut self.position, &mut self.entry) };
-            match self.entry.kind {
-                UserEntry::SYSCALL => {
-                    // The program has taken the values, maybe as the arguments of a
-                    // signal handler. The return value is only the first of them.
-                    self.position.values = [0; 4];
-                    return UserTrap::Syscall;
-                }
-                UserEntry::PAGE_FAULT => {
-                    let [addr, is_write, is_present, ..] = self.entry.words;
-                    return UserTrap::Exception(CpuException::PageFault(RawPageFaultInfo {
-                        addr,
-                        is_write: is_write != 0,
-                        is_present: is_present != 0,
-                    }));
-                }
-                UserEntry::INTERRUPT => {
-                    if let Some(source) = Self::take_interrupt() {
-                        return UserTrap::Interrupt(source);
-                    }
-                }
-                kind => panic!("cannot handle the user program entering the kernel for {}", kind),
+        // SAFETY: Both `self.position` and `self.entry` are valid for reads and
+        // writes.
+        unsafe { kern_miri_user_step(ctx, &mut self.position, &mut self.entry) };
+        match self.entry.kind {
+            UserEntry::SYSCALL => {
+                // The program has taken the values, maybe as the arguments of a
+                // signal handler. The return value is only the first of them.
+                self.position.values = [0; 4];
+                UserTrap::Syscall
             }
-        }
-    }
-
-    /// Stays in user mode for a moment, where local IRQs are enabled, and
-    /// returns the interrupt that occurs then.
-    fn take_interrupt() -> Option<InterruptSource> {
-        IS_IN_USER_MODE.store(true);
-        enable_local();
-        disable_local();
-        IS_IN_USER_MODE.store(false);
-
-        let source = match USER_IRQ_KIND.load() {
-            USER_IRQ_TIMER => InterruptSource::Timer,
-            USER_IRQ_SOFTWARE => InterruptSource::Software,
-            USER_IRQ_EXTERNAL => InterruptSource::External(USER_IRQ_LINE.load()),
-            _ => return None,
-        };
-        USER_IRQ_KIND.store(USER_IRQ_NONE);
-        Some(source)
-    }
-
-    /// Leaves user mode due to an interrupt if the CPU is in user mode.
-    ///
-    /// This function must be called from the interrupt entry. It returns whether
-    /// the CPU was in user mode.
-    pub(in crate::arch) fn try_leave_user_mode(source: InterruptSource) -> bool {
-        if !IS_IN_USER_MODE.load() {
-            return false;
-        }
-        IS_IN_USER_MODE.store(false);
-
-        match source {
-            InterruptSource::Timer => USER_IRQ_KIND.store(USER_IRQ_TIMER),
-            InterruptSource::Software => USER_IRQ_KIND.store(USER_IRQ_SOFTWARE),
-            InterruptSource::External(line) => {
-                USER_IRQ_KIND.store(USER_IRQ_EXTERNAL);
-                USER_IRQ_LINE.store(line);
+            UserEntry::PAGE_FAULT => {
+                let [addr, is_write, is_present, ..] = self.entry.words;
+                UserTrap::Exception(CpuException::PageFault(RawPageFaultInfo {
+                    addr,
+                    is_write: is_write != 0,
+                    is_present: is_present != 0,
+                }))
             }
+            UserEntry::INTERRUPT => {
+                let [kind, line, ..] = self.entry.words;
+                UserTrap::Interrupt(InterruptSource::new(kind as u32, line as u32))
+            }
+            kind => panic!("cannot handle the user program entering the kernel for {}", kind),
         }
-        true
     }
 }

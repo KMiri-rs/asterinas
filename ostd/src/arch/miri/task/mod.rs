@@ -19,7 +19,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{
     arch::{
-        kern_miri_pool_born,
+        memory_hooks,
         mm::{PageTableEntry, PagingConsts, current_page_table_paddr},
     },
     cpu_local_cell,
@@ -148,10 +148,10 @@ pub(crate) unsafe fn first_context_switch(nxt: *const TaskContext) {
     if nxt.thread == 0 {
         // The task has not run: its thread starts at `pc` on an empty stack.
         let (stack_start, stack_size) = nxt.stack();
+        memory_hooks::block_created(stack_start as *mut u8, stack_size, PAGE_SIZE);
         // SAFETY: The stack is mapped memory that only this task uses, on
         // whole page frames, and nothing has been written to it.
         nxt.thread = unsafe {
-            kern_miri_pool_born(stack_start as *mut u8, stack_size, PAGE_SIZE);
             kern_miri_context_create(start_task, nxt.pc, stack_start + stack_size, stack_size)
         };
     }

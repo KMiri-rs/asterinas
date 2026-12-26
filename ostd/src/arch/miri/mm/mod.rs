@@ -13,7 +13,7 @@ pub(crate) use util::{
 };
 
 use crate::mm::{
-    Daddr, PAGE_SIZE, Paddr, PagingConstsTrait, PagingLevel, PodOnce, Vaddr, paddr_to_vaddr,
+    PAGE_SIZE, Paddr, PagingConstsTrait, PagingLevel, PodOnce, Vaddr,
     page_prop::{
         CachePolicy, PageFlags, PageProperty, PageTableFlags, PrivilegedPageFlags as PrivFlags,
     },
@@ -86,18 +86,6 @@ unsafe extern "Rust" {
     /// Drops what the TLB of the current CPU holds; the entries of global
     /// pages only with `global`.
     fn kern_miri_tlb_flush_all(global: bool);
-
-    /// Tells KMiri that the kernel hands the `len` bytes at `ptr` to devices
-    /// until `kern_miri_dma_unmap(daddr, len)`, which reach them at the device
-    /// address `daddr`: to read (`dir` 0), to write (1) or both (2). KMiri
-    /// reports a device that accesses memory otherwise.
-    ///
-    /// Without address translation, `daddr` is the physical address.
-    fn kern_miri_dma_map(daddr: usize, ptr: *mut u8, len: usize, dir: usize);
-
-    /// Tells KMiri that the kernel takes back what
-    /// `kern_miri_dma_map(daddr, _, len, _)` handed to devices.
-    fn kern_miri_dma_unmap(daddr: usize, len: usize);
 }
 
 /// Flush any TLB entry that contains the map of the given virtual address.
@@ -140,43 +128,6 @@ pub(crate) fn can_sync_dma() -> bool {
 ///  - `can_sync_dma()` is `true`.
 pub(crate) unsafe fn sync_dma_range(_range: Range<Vaddr>, _is_from_device: bool) {
     // The devices of KMiri's machine access the same memory as the CPUs do.
-}
-
-/// Tells KMiri that devices may access the frames of `pa_range` from now on:
-/// read them if `device_reads`, write them if `device_writes`.
-///
-/// `map_daddr` is the device address at which the range starts, or `None` if
-/// it is the physical address.
-///
-/// Each frame is handed over on its own, as `iommu::map` maps each: a DMA
-/// object can be split at a page boundary and its parts dropped apart.
-pub(crate) fn dma_handed_over(
-    pa_range: &Range<Paddr>,
-    map_daddr: Option<Daddr>,
-    device_reads: bool,
-    device_writes: bool,
-) {
-    let dir = match (device_reads, device_writes) {
-        (true, false) => 0,
-        (false, true) => 1,
-        _ => 2,
-    };
-    let daddr = map_daddr.unwrap_or(pa_range.start as Daddr);
-    for offset in (0..pa_range.len()).step_by(PAGE_SIZE) {
-        let ptr = paddr_to_vaddr(pa_range.start + offset) as *mut u8;
-        // SAFETY: KMiri records the range and accesses nothing.
-        unsafe { kern_miri_dma_map(daddr + offset, ptr, PAGE_SIZE, dir) };
-    }
-}
-
-/// Tells KMiri that devices may no longer access the frames of `pa_range`,
-/// which [`dma_handed_over`] handed to them at `map_daddr`.
-pub(crate) fn dma_taken_back(pa_range: &Range<Paddr>, map_daddr: Option<Daddr>) {
-    let daddr = map_daddr.unwrap_or(pa_range.start as Daddr);
-    for offset in (0..pa_range.len()).step_by(PAGE_SIZE) {
-        // SAFETY: KMiri drops its record of the range and accesses nothing.
-        unsafe { kern_miri_dma_unmap(daddr + offset, PAGE_SIZE) };
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Pod)]

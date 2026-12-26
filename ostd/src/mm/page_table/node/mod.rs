@@ -42,9 +42,10 @@ pub(in crate::mm) use self::{
 use super::{PageTableConfig, PteTrait, nr_subpage_per_huge};
 use crate::{
     mm::{
-        FrameAllocOptions, HasPaddr, Infallible, PagingConstsTrait, PagingLevel, VmReader,
+        FrameAllocOptions, HasPaddr, Infallible, PAGE_SIZE, PagingConstsTrait, PagingLevel,
+        VmReader,
         frame::{Frame, FrameRef, meta::AnyFrameMeta},
-        paddr_to_vaddr,
+        memory_hooks, paddr_to_vaddr,
         page_table::{PteScalar, load_pte, store_pte},
     },
     task::atomic_mode::InAtomicMode,
@@ -74,16 +75,12 @@ impl<C: PageTableConfig> PageTableNode<C> {
             .alloc_frame_with(meta)
             .expect("Failed to allocate a page table node");
 
-        // SAFETY: The frame was just allocated and zeroed. On KMiri it is one
-        // block of Rust memory from here on.
-        #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_pool_born(
-                paddr_to_vaddr(page.paddr()) as *mut u8,
-                crate::mm::PAGE_SIZE,
-                crate::mm::PAGE_SIZE,
-            );
-        }
+        // The frame is one block of memory, which the PTEs are in.
+        memory_hooks::block_created(
+            paddr_to_vaddr(page.paddr()) as *mut u8,
+            PAGE_SIZE,
+            PAGE_SIZE,
+        );
 
         page
     }

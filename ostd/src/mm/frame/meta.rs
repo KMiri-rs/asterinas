@@ -57,7 +57,7 @@ use crate::{
         CachePolicy, Infallible, PAGE_SIZE, Paddr, PageFlags, PageProperty, PrivilegedPageFlags,
         Segment, Vaddr, VmReader,
         frame::allocator::{self, EarlyAllocatedFrameMeta},
-        paddr_to_vaddr, page_size,
+        memory_hooks, paddr_to_vaddr, page_size,
         page_table::boot_pt,
     },
     panic::abort,
@@ -261,15 +261,7 @@ impl MetaSlot {
             slot.ref_count.store(1, Ordering::Release);
         }
 
-        #[cfg(miri)]
-        if META_INIT_DONE.load(Ordering::Acquire) {
-            // SAFETY: After `meta::init` completes, every page claimed from
-            // `REF_COUNT_UNUSED` is a usable RAM page whose KMiri state is
-            // `Unused` (never allocated, or deallocated on last-reference drop).
-            unsafe {
-                crate::arch::kern_miri_alloc_pages(paddr, 1);
-            }
-        }
+        memory_hooks::frames_allocated(paddr, 1);
 
         Ok(slot as *const MetaSlot)
     }
@@ -406,15 +398,9 @@ impl MetaSlot {
         // SAFETY: The caller ensures safety.
         unsafe { self.drop_meta_in_place() };
 
-        #[cfg(miri)]
-        if META_INIT_DONE.load(Ordering::Acquire) {
-            // SAFETY: We are the sole owner (`ref_count == 0`) and are about
-            // to release the slot back to `REF_COUNT_UNUSED`, so return the
-            // page to KMiri as `Unused` before another caller can claim it.
-            unsafe {
-                crate::arch::kern_miri_dealloc_pages(self.frame_paddr(), 1);
-            }
-        }
+        // This must come before the slot is marked unused below, after which
+        // another caller can claim the frame.
+        memory_hooks::frames_freed(self.frame_paddr(), 1);
 
         // `Release` pairs with the `Acquire` in `Frame::from_unused` and ensures
         // `drop_meta_in_place` won't be reordered after this memory store.
@@ -535,14 +521,10 @@ pub(crate) unsafe fn init() -> Segment<MetaPageMeta> {
 
     let meta_pages_seg = Segment::from_unused(meta_page_range, |_| MetaPageMeta {}).unwrap();
 
-    #[cfg(miri)]
-    META_INIT_DONE.store(true, Ordering::Release);
+    memory_hooks::frame_metadata_ready();
 
     meta_pages_seg
 }
-
-#[cfg(miri)]
-static META_INIT_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Returns whether the global frame allocator is initialized.
 pub(in crate::mm) fn is_initialized() -> bool {
@@ -576,35 +558,24 @@ fn alloc_meta_frames(tot_nr_frames: usize) -> (usize, Paddr) {
     )
     .unwrap();
 
-    // SAFETY: The pages were just allocated. On KMiri they are one block of
-    // Rust memory from here on.
-    #[cfg(miri)]
-    unsafe {
-        crate::arch::kern_miri_pool_born(
-            paddr_to_vaddr(paddr) as *mut u8,
-            nr_meta_pages * PAGE_SIZE,
-            PAGE_SIZE,
-        );
-    }
+    // The pages are one block of memory.
+    memory_hooks::block_created(
+        paddr_to_vaddr(paddr) as *mut u8,
+        nr_meta_pages * PAGE_SIZE,
+        PAGE_SIZE,
+    );
 
     let slots = paddr_to_vaddr(paddr);
 
     // Initialize the metadata slots.
     for i in 0..tot_nr_frames {
         let slot = (slots + i * size_of::<MetaSlot>()) as *mut MetaSlot;
-        // SAFETY: The slot is in the block announced above and holds no object
-        // yet. Each metadata slot is an object of its own to KMiri: an access
-        // to one slot cannot reach the next one, and the aliasing model tracks
-        // the slots apart (as one object the whole area is several times
-        // slower to check).
-        #[cfg(miri)]
-        let slot = unsafe {
-            crate::arch::kern_miri_object_born(
-                slot as *mut u8,
-                size_of::<MetaSlot>(),
-                align_of::<MetaSlot>(),
-            )
-        } as *mut MetaSlot;
+        // Each metadata slot is an object of its own.
+        let slot = memory_hooks::object_allocated(
+            slot as *mut u8,
+            size_of::<MetaSlot>(),
+            align_of::<MetaSlot>(),
+        ) as *mut MetaSlot;
         // SAFETY: The memory is successfully allocated with `tot_nr_frames`
         // slots so the index must be within the range.
         // SAFETY: The memory is just allocated so we have exclusive access and

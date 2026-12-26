@@ -11,7 +11,7 @@ use crate::{
     Result,
     cpu::{CpuId, PinCurrentCpu, all_cpus, num_cpus},
     irq::DisabledLocalIrqGuard,
-    mm::{FrameAllocOptions, HasPaddr, PAGE_SIZE, Segment, Vaddr, paddr_to_vaddr},
+    mm::{FrameAllocOptions, HasPaddr, PAGE_SIZE, Segment, Vaddr, memory_hooks, paddr_to_vaddr},
     util::id_set::Id,
 };
 
@@ -140,16 +140,12 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
             .zeroed(false)
             .alloc_segment_with(total_chunk_size.div_ceil(PAGE_SIZE), |_| DynCpuLocalMeta)?;
 
-        // SAFETY: The chunk pages are freshly allocated. On KMiri they are one
-        // block of Rust memory from here on.
-        #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_pool_born(
-                paddr_to_vaddr(segment.paddr()) as *mut u8,
-                total_chunk_size.div_ceil(PAGE_SIZE) * PAGE_SIZE,
-                PAGE_SIZE,
-            );
-        }
+        // The chunk is one block of memory.
+        memory_hooks::block_created(
+            paddr_to_vaddr(segment.paddr()) as *mut u8,
+            total_chunk_size.div_ceil(PAGE_SIZE) * PAGE_SIZE,
+            PAGE_SIZE,
+        );
 
         let num_items = CHUNK_SIZE / ITEM_SIZE;
         const { assert!(CHUNK_SIZE.is_multiple_of(ITEM_SIZE)) };
@@ -186,12 +182,9 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
         //    for `T` above.
         unsafe {
             let vaddr = self.start_vaddr() + index * ITEM_SIZE;
-            // On KMiri the item of every CPU is an object of its own until
-            // `try_dealloc`: an access to one item cannot reach the next one,
-            // and an access after the deallocation is a use after free.
-            #[cfg(miri)]
+            // The item of every CPU is an object of its own until `try_dealloc`.
             for cpu in all_cpus() {
-                crate::arch::kern_miri_object_born(
+                memory_hooks::object_allocated(
                     (vaddr + cpu.as_usize() * CHUNK_SIZE) as *mut u8,
                     ITEM_SIZE,
                     ITEM_SIZE,
@@ -248,12 +241,8 @@ impl<const ITEM_SIZE: usize> DynCpuLocalChunk<ITEM_SIZE> {
             unsafe {
                 core::ptr::drop_in_place(ptr);
             }
-            // SAFETY: The item on `cpu` is the object announced in `alloc`,
-            // and nothing uses it from here on.
-            #[cfg(miri)]
-            unsafe {
-                crate::arch::kern_miri_object_died(ptr.cast(), ITEM_SIZE, ITEM_SIZE);
-            }
+            // Nothing uses the item on `cpu` from here on.
+            memory_hooks::object_freed(ptr.cast(), Some((ITEM_SIZE, ITEM_SIZE)));
         }
         let _ = ManuallyDrop::new(cpu_local);
         Ok(())

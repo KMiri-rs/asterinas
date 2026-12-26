@@ -56,7 +56,7 @@ use static_cpu_local::StaticStorage;
 use super::CpuId;
 use crate::{
     irq::DisabledLocalIrqGuard,
-    mm::{PAGE_SIZE, Paddr, frame::allocator, paddr_to_vaddr},
+    mm::{PAGE_SIZE, Paddr, frame::allocator, memory_hooks, paddr_to_vaddr},
     util::id_set::Id,
 };
 
@@ -215,12 +215,8 @@ pub(crate) unsafe fn copy_bsp_for_ap(num_cpus: usize) {
         let addr =
             allocator::early_alloc(Layout::from_size_align(size, PAGE_SIZE).unwrap()).unwrap();
         let ptr = paddr_to_vaddr(addr) as *mut Paddr;
-        // SAFETY: The pages were just allocated. On KMiri they are one block of
-        // Rust memory from here on, which the slice below is in.
-        #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_pool_born(ptr as *mut u8, size, PAGE_SIZE);
-        }
+        // The pages are one block of memory, which the slice below is in.
+        memory_hooks::block_created(ptr as *mut u8, size, PAGE_SIZE);
 
         // SAFETY: The memory is properly allocated. We exclusively own it. So it's valid to write.
         unsafe {
@@ -248,17 +244,9 @@ pub(crate) unsafe fn copy_bsp_for_ap(num_cpus: usize) {
         // 3. The memory is aligned because the alignment of `u8` is 1.
         // 4. The two memory regions do not overlap because allocated memory
         //    regions never overlap with the kernel data.
-        #[cfg(not(miri))]
         unsafe {
-            core::ptr::copy_nonoverlapping(bsp_base_va as *const u8, ap_pages_ptr, nbytes);
+            memory_hooks::copy_cpu_local_section(bsp_base_va as *const u8, ap_pages_ptr, nbytes);
         }
-        // KMiri keeps each CPU-local variable a separate object, so it copies
-        // them one by one rather than as one block of bytes.
-        #[cfg(miri)]
-        unsafe {
-            let section = ".cpu_local";
-            crate::arch::kern_miri_link_section_copy(section.as_ptr(), section.len(), ap_pages_ptr)
-        };
 
         *res_addr_mut = ap_pages;
     }

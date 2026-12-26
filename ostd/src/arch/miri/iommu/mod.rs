@@ -4,11 +4,10 @@
 //!
 //! Whether the devices of KMiri's machine access memory through address
 //! translation is up to the configuration of the machine. If they do, the
-//! translation is the table of what `kern_miri_dma_map` registers, for which
-//! see [`dma_handed_over`]. KMiri keeps that table, so there are no IOMMU page
-//! tables in memory.
+//! translation is the table of what the hook [`dma_mapped`] registers. KMiri
+//! keeps that table, so there are no IOMMU page tables in memory.
 //!
-//! [`dma_handed_over`]: super::mm::dma_handed_over
+//! [`dma_mapped`]: super::memory_hooks::dma_mapped
 
 use core::{marker::PhantomData, ops::Range};
 
@@ -39,7 +38,7 @@ pub(crate) unsafe fn map(_daddr: Daddr, _paddr: Paddr) -> Result<(), IommuError>
         return Err(IommuError::NoIommu);
     }
 
-    // `dma_handed_over` registers the mapping along with its direction.
+    // `dma_mapped` registers the mapping along with its direction.
     Ok(())
 }
 
@@ -48,7 +47,7 @@ pub(crate) fn unmap(_daddr: Daddr) -> Result<(), IommuError> {
         return Err(IommuError::NoIommu);
     }
 
-    // `dma_taken_back` removes the mapping.
+    // `dma_unmapped` removes the mapping.
     Ok(())
 }
 

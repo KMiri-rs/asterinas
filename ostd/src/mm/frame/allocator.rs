@@ -11,7 +11,7 @@ use crate::{
     boot::memory_region::MemoryRegionType,
     error::Error,
     impl_frame_meta_for,
-    mm::{PAGE_SIZE, paddr_to_vaddr},
+    mm::{PAGE_SIZE, memory_hooks, paddr_to_vaddr},
     prelude::*,
     util::ops::range_difference,
 };
@@ -329,11 +329,7 @@ impl EarlyFrameAllocator {
             {
                 *tail = allocated_end;
 
-                // SAFETY: allocate a page in miri with right start and size.
-                #[cfg(miri)]
-                unsafe {
-                    crate::arch::kern_miri_alloc_pages(allocated, size / PAGE_SIZE)
-                };
+                memory_hooks::early_frames_allocated(allocated, size / PAGE_SIZE);
 
                 return Some(allocated);
             }

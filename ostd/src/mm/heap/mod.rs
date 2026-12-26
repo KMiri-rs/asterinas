@@ -7,7 +7,7 @@ use core::{
     ptr::NonNull,
 };
 
-use crate::mm::Vaddr;
+use crate::mm::{Vaddr, memory_hooks};
 
 mod slab;
 mod slot;
@@ -121,19 +121,9 @@ unsafe impl GlobalAlloc for AllocDispatch {
             );
         }
 
-        // Both slab slots and large slots become a KMiri object of the
-        // layout's size and alignment. The caller gets a pointer to that
-        // object, as Miri's own `__rust_alloc` returns one, rather than one
-        // that only carries the slot's address.
-        // SAFETY: The slot is free and fits the layout, as checked above.
-        #[cfg(miri)]
-        let ptr = unsafe {
-            crate::arch::kern_miri_object_born(slot.as_ptr(), layout.size(), layout.align())
-        };
-        #[cfg(not(miri))]
-        let ptr = slot.as_ptr();
-
-        ptr
+        // Both slab slots and large slots become an object of the layout's size
+        // and alignment.
+        memory_hooks::object_allocated(slot.as_ptr(), layout.size(), layout.align())
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -145,16 +135,10 @@ unsafe impl GlobalAlloc for AllocDispatch {
             );
         };
 
-        // End the KMiri object before the slot goes back to the freelist.
-        // Otherwise an interrupt arriving in between could be handed the same
-        // slot while the old object is still live. KMiri checks that the
-        // object has `layout`, and returns a pointer to the slot that only
-        // carries its address.
-        // SAFETY: The validity of the pointer is guaranteed by the caller.
-        #[cfg(miri)]
-        let ptr = unsafe {
-            crate::arch::kern_miri_object_died(ptr, layout.size(), layout.align())
-        };
+        // The object ends before the slot goes back to the freelist. Otherwise
+        // an interrupt arriving in between could be handed the same slot while
+        // the old object is still live.
+        let ptr = memory_hooks::object_freed(ptr, Some((layout.size(), layout.align())));
 
         // SAFETY: The validity of the pointer is guaranteed by the caller. The
         // size must match the size of the slot when it was allocated, since we

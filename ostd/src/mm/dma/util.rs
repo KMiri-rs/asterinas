@@ -11,6 +11,7 @@ use crate::{
         CachePolicy, Daddr, FrameAllocOptions, HasPaddr, HasSize, PAGE_SIZE, Paddr, PageFlags,
         PageProperty, PrivilegedPageFlags, Segment,
         kspace::kvirt_area::KVirtArea,
+        memory_hooks, paddr_to_vaddr,
         tlb::{TlbFlushOp, TlbFlusher},
     },
     task::disable_preempt,
@@ -173,6 +174,28 @@ pub(super) unsafe fn prepare_dma(pa_range: &Range<Paddr>) -> Option<Daddr> {
 
     // SAFETY: The safety condition is upheld by the caller.
     unsafe { dma_remap(pa_range) }
+}
+
+/// Tells the architecture that devices may access the frames of `pa_range`,
+/// which they see at `map_daddr`, or at their physical address if that is
+/// `None`.
+pub(super) fn hand_to_devices(
+    pa_range: &Range<Paddr>,
+    map_daddr: Option<Daddr>,
+    direction: memory_hooks::DmaDirection,
+) {
+    memory_hooks::dma_mapped(
+        map_daddr.unwrap_or(pa_range.start as Daddr),
+        paddr_to_vaddr(pa_range.start) as *mut u8,
+        pa_range.len(),
+        direction,
+    );
+}
+
+/// Tells the architecture that devices may no longer access the frames of
+/// `pa_range`, which [`hand_to_devices`] handed to them at `map_daddr`.
+pub(super) fn take_from_devices(pa_range: &Range<Paddr>, map_daddr: Option<Daddr>) {
+    memory_hooks::dma_unmapped(map_daddr.unwrap_or(pa_range.start as Daddr), pa_range.len());
 }
 
 /// Unprepares a physical address range from DMA mapping.

@@ -23,7 +23,7 @@ use crate::{
             self,
             allocator::{self, EarlyAllocatedFrameMeta},
         },
-        nr_subpage_per_huge, paddr_to_vaddr,
+        memory_hooks, nr_subpage_per_huge, paddr_to_vaddr,
         page_prop::PageTableFlags,
         page_table::PteScalar,
     },
@@ -291,13 +291,8 @@ impl<E: PteTrait, C: PagingConstsTrait> BootPageTable<E, C> {
 
         // Zero it out.
         let vaddr = paddr_to_vaddr(frame_paddr) as *mut u8;
-        // SAFETY: The frame was just allocated. On KMiri it is one block of
-        // Rust memory from here on, so that the write below and PTE accesses
-        // to it are Rust accesses.
-        #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_pool_born(vaddr, PAGE_SIZE, PAGE_SIZE);
-        }
+        // The frame is one block of memory, which the PTEs are in.
+        memory_hooks::block_created(vaddr, PAGE_SIZE, PAGE_SIZE);
         // SAFETY: The allocated frame is valid to write.
         unsafe { core::ptr::write_bytes(vaddr, 0, PAGE_SIZE) };
 
@@ -313,18 +308,8 @@ impl<E: PteTrait, C: PagingConstsTrait> BootPageTable<E, C> {
     #[cfg(ktest)]
     pub(super) fn new(root_pt: Paddr) -> Self {
         // The caller hands over a fresh frame to serve as the root page table.
-        // Like the frames from `alloc_child`, it is one block of Rust memory to
-        // KMiri from here on, so that PTE accesses to it are Rust accesses.
-        //
-        // SAFETY: `root_pt` is an allocated frame that is not a block yet.
-        #[cfg(miri)]
-        unsafe {
-            crate::arch::kern_miri_pool_born(
-                paddr_to_vaddr(root_pt) as *mut u8,
-                PAGE_SIZE,
-                PAGE_SIZE,
-            );
-        }
+        // Like the frames from `alloc_child`, it is one block of memory.
+        memory_hooks::block_created(paddr_to_vaddr(root_pt) as *mut u8, PAGE_SIZE, PAGE_SIZE);
         Self {
             root_pt,
             _phantom: core::marker::PhantomData,

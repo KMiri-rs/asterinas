@@ -20,6 +20,10 @@ const LINKER_SCRIPTS: &[(&str, &str)] = &[
     ("miri.ld", include_str!("miri.ld.template")),
 ];
 
+/// The `Cargo.lock` of the target crate's workspace, as it was when the base crate was made.
+/// (Cargo changes the `Cargo.lock` of the base crate.)
+const WORKSPACE_LOCK_COPY: &str = "workspace-Cargo.lock";
+
 /// Compares two files byte-by-byte to check if they are identical.
 /// Returns `Ok(true)` if files are identical, `Ok(false)` if they are different, or `Err` if any I/O operation fails.
 fn are_files_identical(file1: &PathBuf, file2: &PathBuf) -> Result<bool> {
@@ -56,16 +60,21 @@ fn are_base_crate_reuse_inputs_identical(
     existing_base_crate_path: &Path,
     candidate_base_crate_path: &Path,
 ) -> bool {
-    ["Cargo.toml", "src/main.rs"]
-        .into_iter()
-        .chain(LINKER_SCRIPTS.iter().map(|(file_name, _)| *file_name))
-        .all(|file_name| {
-            are_files_identical(
-                &existing_base_crate_path.join(file_name),
-                &candidate_base_crate_path.join(file_name),
-            )
-            .is_ok_and(|is_identical| is_identical)
-        })
+    // The workspace may have no lock file.
+    let is_lock_identical = fs::read(existing_base_crate_path.join(WORKSPACE_LOCK_COPY)).ok()
+        == fs::read(candidate_base_crate_path.join(WORKSPACE_LOCK_COPY)).ok();
+
+    is_lock_identical
+        && ["Cargo.toml", "src/main.rs"]
+            .into_iter()
+            .chain(LINKER_SCRIPTS.iter().map(|(file_name, _)| *file_name))
+            .all(|file_name| {
+                are_files_identical(
+                    &existing_base_crate_path.join(file_name),
+                    &candidate_base_crate_path.join(file_name),
+                )
+                .is_ok_and(|is_identical| is_identical)
+            })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -198,6 +207,16 @@ fn do_new_base_crate(
 
     // Add dependencies to the Cargo.toml
     add_manifest_dependency(dep_crate_name, dep_crate_path, link_unit_test_kernel);
+
+    // Start from the versions that the target crate's workspace locks. Cargo adds to them and
+    // removes what is not needed. Without them the base crate, which is made anew, would get
+    // the newest version of every dependency.
+    let workspace_lock = workspace_root.join("Cargo.lock");
+    if workspace_lock.exists() {
+        let lock = fs::read(workspace_lock).unwrap();
+        fs::write("Cargo.lock", &lock).unwrap();
+        fs::write(WORKSPACE_LOCK_COPY, &lock).unwrap();
+    }
 
     // Copy the manifest configurations from the target crate to the base crate
     copy_profile_configurations(workspace_root);
@@ -361,7 +380,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn changed_linker_script_prevents_base_crate_reuse() {
+    fn changed_input_prevents_base_crate_reuse() {
         // Regression test for https://github.com/asterinas/asterinas/issues/3649.
         let temp_dir = tempfile::tempdir().unwrap();
         let base_crate_path_stem = temp_dir.path().join("generated");
@@ -388,5 +407,30 @@ mod tests {
 
             assert_eq!(fs::read(linker_script_path).unwrap(), contents.as_bytes());
         }
+
+        // The same for the lock file of the workspace. This is no test of its own, because
+        // `new_base_crate` changes the current directory, which tests share.
+        let new_base_crate = || {
+            new_base_crate(
+                BaseCrateType::Run,
+                &base_crate_path_stem,
+                env!("CARGO_PKG_NAME"),
+                dep_crate_path,
+                false,
+            )
+        };
+        let lock_path = base_crate_path.join("Cargo.lock");
+        let workspace_lock = fs::read(Path::new(dep_crate_path).join("Cargo.lock")).unwrap();
+        assert_eq!(fs::read(&lock_path).unwrap(), workspace_lock);
+
+        // Cargo changes the lock file of the base crate, which can still be reused.
+        fs::write(&lock_path, "changed by Cargo").unwrap();
+        new_base_crate();
+        assert_eq!(fs::read(&lock_path).unwrap(), b"changed by Cargo");
+
+        // The workspace had another lock file when the base crate was made.
+        fs::write(base_crate_path.join(WORKSPACE_LOCK_COPY), "stale contents").unwrap();
+        new_base_crate();
+        assert_eq!(fs::read(&lock_path).unwrap(), workspace_lock);
     }
 }

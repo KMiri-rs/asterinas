@@ -3,8 +3,7 @@
 use core::{fmt::Debug, marker::PhantomData, mem::ManuallyDrop, ops::Range};
 
 use super::util::{
-    alloc_kva, cvm_need_private_protection, hand_to_devices, prepare_dma, split_daddr,
-    take_from_devices, unprepare_dma,
+    alloc_kva, cvm_need_private_protection, prepare_dma, split_daddr, unprepare_dma,
 };
 use crate::{
     arch::{irq, mm::can_sync_dma},
@@ -14,7 +13,7 @@ use crate::{
         PAGE_SIZE, Paddr, Split, USegment, VmReader, VmWriter,
         io::util::{HasVmReaderWriter, VmReaderWriterResult},
         kspace::kvirt_area::KVirtArea,
-        memory_hooks, paddr_to_vaddr,
+        paddr_to_vaddr,
     },
 };
 
@@ -94,14 +93,6 @@ enum Inner {
 }
 
 impl<D: DmaDirection> DmaStream<D> {
-    /// `D` as the memory hooks take it.
-    const HOOK_DIRECTION: memory_hooks::DmaDirection =
-        match (D::CAN_WRITE_TO_DEVICE, D::CAN_READ_FROM_DEVICE) {
-            (true, false) => memory_hooks::DmaDirection::ToDevice,
-            (false, true) => memory_hooks::DmaDirection::FromDevice,
-            _ => memory_hooks::DmaDirection::Bidirectional,
-        };
-
     /// Allocates a region of physical memory for streaming DMA access.
     ///
     /// The memory of the newly-allocated DMA buffer is initialized to zeros.
@@ -160,8 +151,7 @@ impl<D: DmaDirection> DmaStream<D> {
         };
 
         // SAFETY: The physical address range is untyped DMA memory before `drop`.
-        let map_daddr = unsafe { prepare_dma(&paddr_range) };
-        hand_to_devices(&paddr_range, map_daddr, Self::HOOK_DIRECTION);
+        let map_daddr = unsafe { prepare_dma::<D>(&paddr_range) };
 
         Ok(Self {
             inner,
@@ -198,8 +188,7 @@ impl<D: DmaDirection> DmaStream<D> {
         let paddr_range = paddr..paddr + size;
 
         // SAFETY: The physical address range is untyped DMA memory before `drop`.
-        let map_daddr = unsafe { prepare_dma(&paddr_range) };
-        hand_to_devices(&paddr_range, map_daddr, Self::HOOK_DIRECTION);
+        let map_daddr = unsafe { prepare_dma::<D>(&paddr_range) };
 
         Ok(Self {
             inner,
@@ -379,7 +368,6 @@ impl<D: DmaDirection> Split for DmaStream<D> {
 
 impl<D: DmaDirection> Drop for DmaStream<D> {
     fn drop(&mut self) {
-        take_from_devices(&self.paddr_range(), self.map_daddr);
         // SAFETY: The physical address range was prepared in `map`.
         unsafe { unprepare_dma(&self.paddr_range(), self.map_daddr) };
     }

@@ -13,7 +13,6 @@ pub mod device;
 pub(crate) mod io;
 pub(crate) mod iommu;
 pub mod irq;
-pub(crate) mod memory_hooks;
 pub(crate) mod mm;
 pub mod power;
 pub mod serial;
@@ -95,6 +94,78 @@ pub fn read_random() -> Option<u64> {
 
 pub(crate) fn enable_cpu_features() {
     // KMiri's CPUs do not have optional features.
+}
+
+// The allocator and DMA code call these primitives at the point of transfer.
+// Object operations return the pointer to use after the change of ownership.
+// The other primitives are declared in the modules of this layer that use them.
+#[repr(usize)]
+#[derive(Clone, Copy)]
+pub(crate) enum DmaMapDirection {
+    /// The device reads the mapped bytes.
+    ToDevice = 0,
+    /// The device writes the mapped bytes.
+    FromDevice = 1,
+    /// The device may both read and write the mapped bytes.
+    Bidirectional = 2,
+}
+
+unsafe extern "Rust" {
+    /// Copies the named link section while preserving each variable as an object.
+    ///
+    /// # Safety
+    /// `name` must name a KMiri-supported section and `dst` must be valid for
+    /// the complete section copy. The destination must be fresh storage.
+    pub(crate) fn kern_miri_link_section_copy(name: *const u8, name_len: usize, dst: *mut u8);
+
+    /// Registers `page_count` newly allocated pages beginning at `paddr`.
+    ///
+    /// # Safety
+    /// The range must consist of usable RAM pages that have not already been
+    /// registered and must not be registered again until deallocated.
+    pub(crate) fn kern_miri_alloc_pages(paddr: usize, page_count: usize);
+
+    /// Returns pages previously registered with [`kern_miri_alloc_pages`].
+    ///
+    /// # Safety
+    /// The range must be owned by the caller and must not be accessed as live
+    /// memory after this call.
+    pub(crate) fn kern_miri_dealloc_pages(paddr: usize, page_count: usize);
+
+    /// Makes a range on allocated pages one Rust memory pool.
+    ///
+    /// # Safety
+    /// The range must be mapped, owned by the caller, and disjoint from every
+    /// live KMiri pool. `align` must describe the pool's alignment.
+    pub(crate) fn kern_miri_pool_born(ptr: *mut u8, size: usize, align: usize);
+
+    /// Starts a Rust object in allocator-owned bytes and returns its object pointer.
+    ///
+    /// # Safety
+    /// The range must be available to the caller, fit in an existing pool or
+    /// allocated-page range, and not overlap a live object.
+    pub(crate) fn kern_miri_object_born(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
+
+    /// Ends a Rust object before its bytes return to the allocator.
+    ///
+    /// # Safety
+    /// `ptr`, `size`, and `align` must identify the live object being released.
+    /// The returned pointer carries only the address and may be used for
+    /// allocator metadata, not for accessing the ended object.
+    pub(crate) fn kern_miri_object_died(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
+
+    /// Hands bytes to a device until the matching unmap.
+    ///
+    /// # Safety
+    /// `ptr..ptr+len` must be live owned memory, `daddr..daddr+len` must be the
+    /// corresponding device range, and `dir` must be a [`DmaMapDirection`] value.
+    pub(crate) fn kern_miri_dma_map(daddr: usize, ptr: *mut u8, len: usize, dir: usize);
+
+    /// Revokes a range previously handed to a device.
+    ///
+    /// # Safety
+    /// The range must match a live mapping and no device access may be in flight.
+    pub(crate) fn kern_miri_dma_unmap(daddr: usize, len: usize);
 }
 
 /// Prints the formatted arguments to the console of KMiri.

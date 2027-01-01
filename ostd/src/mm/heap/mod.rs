@@ -7,7 +7,7 @@ use core::{
     ptr::NonNull,
 };
 
-use crate::mm::{Vaddr, memory_hooks};
+use crate::mm::Vaddr;
 
 mod slab;
 mod slot;
@@ -121,9 +121,12 @@ unsafe impl GlobalAlloc for AllocDispatch {
             );
         }
 
-        // Both slab slots and large slots become an object of the layout's size
-        // and alignment.
-        memory_hooks::object_allocated(slot.as_ptr(), layout.size(), layout.align())
+        let ptr = slot.as_ptr();
+        // SAFETY: The slot fits the layout. Give the caller the object pointer,
+        // which is bounded by the requested size even in a larger slab slot.
+        #[cfg(miri)]
+        let ptr = unsafe { crate::arch::kern_miri_object_born(ptr, layout.size(), layout.align()) };
+        ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -135,10 +138,14 @@ unsafe impl GlobalAlloc for AllocDispatch {
             );
         };
 
-        // The object ends before the slot goes back to the freelist. Otherwise
-        // an interrupt arriving in between could be handed the same slot while
-        // the old object is still live.
-        let ptr = memory_hooks::object_freed(ptr, Some((layout.size(), layout.align())));
+        // End the KMiri object before the slot goes back to the freelist.
+        // Otherwise an interrupt arriving in between could be handed the same
+        // slot while the old object is still live. KMiri checks that the
+        // object has `layout`, and returns a pointer to the slot that only
+        // carries its address.
+        // SAFETY: The validity of the pointer is guaranteed by the caller.
+        #[cfg(miri)]
+        let ptr = unsafe { crate::arch::kern_miri_object_died(ptr, layout.size(), layout.align()) };
 
         // SAFETY: The validity of the pointer is guaranteed by the caller. The
         // size must match the size of the slot when it was allocated, since we

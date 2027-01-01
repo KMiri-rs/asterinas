@@ -11,7 +11,6 @@ use crate::{
         CachePolicy, Daddr, FrameAllocOptions, HasPaddr, HasSize, PAGE_SIZE, Paddr, PageFlags,
         PageProperty, PrivilegedPageFlags, Segment,
         kspace::kvirt_area::KVirtArea,
-        memory_hooks, paddr_to_vaddr,
         tlb::{TlbFlushOp, TlbFlusher},
     },
     task::disable_preempt,
@@ -162,7 +161,7 @@ pub(super) fn alloc_kva(
 ///
 /// The provided physical address range must be untyped DMA memory that
 /// outlives the following [`unprepare_dma()`] call.
-pub(super) unsafe fn prepare_dma(pa_range: &Range<Paddr>) -> Option<Daddr> {
+pub(super) unsafe fn prepare_dma<D: super::DmaDirection>(pa_range: &Range<Paddr>) -> Option<Daddr> {
     // SAFETY: The safety condition is upheld by the caller.
     #[cfg(any(
         debug_assertions,
@@ -173,29 +172,27 @@ pub(super) unsafe fn prepare_dma(pa_range: &Range<Paddr>) -> Option<Daddr> {
     }
 
     // SAFETY: The safety condition is upheld by the caller.
-    unsafe { dma_remap(pa_range) }
-}
+    let daddr = unsafe { dma_remap(pa_range) };
 
-/// Tells the architecture that devices may access the frames of `pa_range`,
-/// which they see at `map_daddr`, or at their physical address if that is
-/// `None`.
-pub(super) fn hand_to_devices(
-    pa_range: &Range<Paddr>,
-    map_daddr: Option<Daddr>,
-    direction: memory_hooks::DmaDirection,
-) {
-    memory_hooks::dma_mapped(
-        map_daddr.unwrap_or(pa_range.start as Daddr),
-        paddr_to_vaddr(pa_range.start) as *mut u8,
-        pa_range.len(),
-        direction,
-    );
-}
-
-/// Tells the architecture that devices may no longer access the frames of
-/// `pa_range`, which [`hand_to_devices`] handed to them at `map_daddr`.
-pub(super) fn take_from_devices(pa_range: &Range<Paddr>, map_daddr: Option<Daddr>) {
-    memory_hooks::dma_unmapped(map_daddr.unwrap_or(pa_range.start as Daddr), pa_range.len());
+    // A DMA object can be split and its parts dropped independently. Map one
+    // frame at a time, after the IOMMU has assigned the device addresses.
+    #[cfg(miri)]
+    {
+        let direction = match (D::CAN_WRITE_TO_DEVICE, D::CAN_READ_FROM_DEVICE) {
+            (true, false) => crate::arch::DmaMapDirection::ToDevice,
+            (false, true) => crate::arch::DmaMapDirection::FromDevice,
+            _ => crate::arch::DmaMapDirection::Bidirectional,
+        };
+        let start = daddr.unwrap_or(pa_range.start as Daddr);
+        for offset in (0..pa_range.len()).step_by(PAGE_SIZE) {
+            let ptr = crate::mm::paddr_to_vaddr(pa_range.start + offset) as *mut u8;
+            // SAFETY: The caller owns the mapped frames until unprepare_dma.
+            unsafe {
+                crate::arch::kern_miri_dma_map(start + offset, ptr, PAGE_SIZE, direction as usize)
+            };
+        }
+    }
+    daddr
 }
 
 /// Unprepares a physical address range from DMA mapping.
@@ -203,8 +200,16 @@ pub(super) fn take_from_devices(pa_range: &Range<Paddr>, map_daddr: Option<Daddr
 /// # Safety
 ///
 /// The provided physical address range must be untyped DMA memory that was
-/// previously prepared by an [`alloc_unprotect_physical_range()`] call.
+/// previously prepared by [`prepare_dma()`].
 pub(super) unsafe fn unprepare_dma(pa_range: &Range<Paddr>, daddr: Option<Daddr>) {
+    #[cfg(miri)]
+    {
+        let start = daddr.unwrap_or(pa_range.start as Daddr);
+        for offset in (0..pa_range.len()).step_by(PAGE_SIZE) {
+            // SAFETY: Revoke each mapping before tearing down the IOMMU mapping.
+            unsafe { crate::arch::kern_miri_dma_unmap(start + offset, PAGE_SIZE) };
+        }
+    }
     unmap_dma_remap(daddr.map(|daddr| daddr..daddr + pa_range.len()));
 
     // SAFETY: The safety condition is upheld by the caller.

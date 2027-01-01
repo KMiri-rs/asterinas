@@ -8,7 +8,7 @@ use super::{slot::HeapSlot, slot_list::SlabSlotList};
 use crate::mm::{
     FrameAllocOptions, HasPaddr, HasSize, PAGE_SIZE, UniqueFrame,
     frame::{linked_list::Link, meta::AnyFrameMeta},
-    memory_hooks, paddr_to_vaddr,
+    paddr_to_vaddr,
 };
 
 /// A slab.
@@ -104,8 +104,12 @@ impl<const SLOT_SIZE: usize> Slab<SLOT_SIZE> {
         let head_paddr = slab.paddr();
         let head_vaddr = paddr_to_vaddr(head_paddr);
 
-        // The page is one block of memory. The heap places the objects in its slots.
-        memory_hooks::block_created(head_vaddr as *mut u8, PAGE_SIZE, PAGE_SIZE);
+        // SAFETY: The page was just allocated. On KMiri it is one block of Rust
+        // memory from here on; the heap announces the objects in its slots.
+        #[cfg(miri)]
+        unsafe {
+            crate::arch::kern_miri_pool_born(head_vaddr as *mut u8, PAGE_SIZE, PAGE_SIZE);
+        }
 
         // Push each slot to the free list.
         for slot_offset in (0..PAGE_SIZE).step_by(SLOT_SIZE) {
